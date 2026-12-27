@@ -1,0 +1,74 @@
+<!doctype html>
+<!-- Copyright (C) 2026 David Dalcu. Part of super-real, AGPL-3.0 with a credit clause, see NOTICE. -->
+<html lang="en">
+<base href="">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>super-real</title>
+<style>
+  html, body { height: 100%; margin: 0; overflow: hidden; background: #171412; color: #fff; font: 16px/1.5 system-ui, sans-serif }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; opacity: 0; transition: opacity .4s }
+  canvas.ready { opacity: 1 }
+  img { position: fixed; left: 50%; height: 100%; transform: translateX(-50%) } /* framed like the first frame at any window size */
+  canvas:active { cursor: grabbing }
+  body > p {
+    position: fixed; inset: auto 16px 16px; margin: 0 auto; width: fit-content; max-width: 26em; padding: 12px 20px;
+    border-radius: 12px; background: #000b; text-align: center
+  }
+  #panel {
+    position: fixed; top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); box-sizing: border-box;
+    width: 224px; max-height: calc(100% - 24px); overflow-y: auto; border-radius: 12px; background: #171412e0; font-size: 12px
+  }
+  #panel:not([open]) { width: auto }
+  #panel summary { padding: 6px 10px; font-weight: 600; cursor: pointer }
+  #panel section { padding: 0 8px 8px }
+  #panel h2 { margin: 0 2px 3px; font-size: 11px; font-weight: 500; color: #fffa }
+  #panel .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px }
+  #panel button, #panel input {
+    box-sizing: border-box; min-width: 0; min-height: 26px; padding: 0 6px; border: 0; border-radius: 6px; color: #fff; background: #ffffff1f; font: inherit
+  }
+  #panel button { cursor: pointer }
+  #panel button:hover { background: #ffffff33 }
+  #panel button[aria-pressed=true] { background: #fff; color: #171412 }
+  #panel button:disabled { opacity: .5; cursor: default }
+  #panel .wide { width: 100% }
+  #panel :focus-visible, canvas:focus-visible { outline: 2px solid #ffc36b; outline-offset: 2px }
+  #panel a { color: inherit }
+  #panel small { display: block; margin: 4px 2px 0; font-size: 11px; line-height: 1.35; color: #fffa }
+    #panel .line { display: flex; gap: 4px; margin-top: 4px }
+  #panel .line > * { flex: 1 }
+  #panel .line input + button { flex: none }
+  #panel progress { height: 6px; accent-color: #ffc36b }
+  #panel [role=log] { max-height: 160px; overflow-y: auto; overflow-wrap: anywhere }
+  #panel [role=log] p { margin: 0 16px 4px 2px }
+  #panel [role=log] .me { width: fit-content; margin: 0 0 4px auto; padding: 2px 8px; border-radius: 6px; background: #ffffff1f }
+  @media (pointer: coarse) { /* room for fingers; Safari zooms in on fields with smaller text */
+    #panel { width: 264px; font-size: 14px }
+    #panel button { min-height: 40px }
+    #panel input { min-height: 40px; font-size: 16px }
+  }
+  [hidden] { display: none !important }
+</style>
+<img src="poster.avif" alt="">
+<canvas aria-label="Animated 3D portrait. Drag to look around, scroll or pinch to zoom."></canvas>
+<p role="alert" hidden></p>
+<details id="panel" open hidden>
+  <summary>Controls</summary>
+  <section>
+    <h2>Expression</h2>
+    <div id="moods" class="grid"></div>
+  </section>
+  <section>
+    <h2>View</h2>
+    <div id="views" class="grid"></div>
+  </section>
+  <section>
+    <button id="mic" class="wide" aria-pressed="false">Lips follow my microphone</button>
+  </section>
+  <section id="talk" hidden>
+    <h2>Talk with him</h2>
+  </section>
+</details>
+<script type="module" src="avatar.js"></script>
+<script type="module" src="panel.js"></script>
+</html>

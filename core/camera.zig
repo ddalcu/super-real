@@ -1,0 +1,221 @@
+// Copyright (C) 2026 David Dalcu. Part of super-real, AGPL-3.0 with a credit clause, see NOTICE.
+//! Cameras and light. Every matrix is column major, as WGSL reads it.
+const std = @import("std");
+const fit = @import("fit.zig");
+const types = @import("types.zig");
+
+pub const Vec = @Vector(3, f32);
+
+pub fn scale(v: Vec, s: f32) Vec {
+    return v * @as(Vec, @splat(s));
+}
+pub fn dot(a: Vec, b: Vec) f32 {
+    return @reduce(.Add, a * b);
+}
+pub fn normalize(v: Vec) Vec {
+    return scale(v, 1 / @sqrt(dot(v, v)));
+}
+pub fn cross(a: Vec, b: Vec) Vec {
+    const yzx = [3]i32{ 1, 2, 0 };
+    return @shuffle(f32, a * @shuffle(f32, b, undefined, yzx) - @shuffle(f32, a, undefined, yzx) * b, undefined, yzx);
+}
+
+/// x, y, z hold the images of the axes, t the image of the origin.
+pub const Affine = struct {
+    x: Vec = .{ 1, 0, 0 },
+    y: Vec = .{ 0, 1, 0 },
+    z: Vec = .{ 0, 0, 1 },
+    t: Vec = @splat(0),
+
+    pub fn rotate(a: Affine, v: Vec) Vec {
+        return scale(a.x, v[0]) + scale(a.y, v[1]) + scale(a.z, v[2]);
+    }
+    pub fn apply(a: Affine, p: Vec) Vec {
+        return a.rotate(p) + a.t;
+    }
+    /// Inverse of rotate() for a pure rotation.
+    pub fn unrotate(a: Affine, v: Vec) Vec {
+        return .{ dot(a.x, v), dot(a.y, v), dot(a.z, v) };
+    }
+    /// Yaw about y, then pitch about x, then roll about z.
+    pub fn euler(yaw: f32, pitch: f32, roll: f32) Affine {
+        const sy, const cy = .{ @sin(yaw), @cos(yaw) };
+        const sp, const cp = .{ @sin(pitch), @cos(pitch) };
+        const sr, const cr = .{ @sin(roll), @cos(roll) };
+        return .{
+            .x = .{ cy * cr - sy * sp * sr, cy * sr + sy * sp * cr, -sy * cp },
+            .y = .{ -cp * sr, cp * cr, sp },
+            .z = .{ sy * cr + cy * sp * sr, sy * sr - cy * sp * cr, cy * cp },
+        };
+    }
+    /// The same rotation, moving `from` to `to`.
+    pub fn carrying(a: Affine, from: Vec, to: Vec) Affine {
+        var out = a;
+        out.t = to - a.rotate(from);
+        return out;
+    }
+};
+
+const near = 300;
+const far = 3000;
+/// Orbit turns around this point and zoom keeps it in place on screen: the middle of the face, inside the head.
+const pivot = Vec{ 0, -30, -50 };
+/// Orbit shows everything this much lower than the photos, as a part of the picture height, so his face is nearer the middle.
+const lower = 0.1;
+
+/// Head space to camera space; the camera looks along its -z.
+fn referenceView(index: usize) Affine {
+    const v = fit.views[index];
+    var view = Affine.euler(v[0], v[1], v[2]);
+    view.t = v[3..6].*;
+    return view;
+}
+pub fn position(view: Affine) Vec {
+    return view.unrotate(-view.t);
+}
+/// Where the camera stood for the main reference photo, which is where he looks at rest.
+pub fn restPosition() Vec {
+    return position(referenceView(0));
+}
+
+pub const Shot = struct {
+    width: f32,
+    height: f32,
+    yaw: f32,
+    pitch: f32,
+    zoom: f32,
+    /// 0 = orbit, 1..5 = reference view (4 = profile, 5 = back).
+    camera: u32,
+};
+
+/// Fills the camera part of the frame and returns the view. The picture height always covers the reference picture height.
+/// Positive yaw and pitch turn him to the viewer's right and down, so the surface follows a dragging pointer.
+pub fn place(frame: *types.Frame, shot: Shot) Affine {
+    const orbit = shot.camera == 0;
+    const rest = referenceView(if (orbit) 0 else @min(shot.camera, fit.views.len) - 1);
+    const v = fit.views[0];
+    const view = if (orbit) Affine.euler(v[0] + shot.yaw, v[1] + shot.pitch, v[2]).carrying(pivot, rest.apply(pivot)) else rest;
+    const zoom = if (orbit) shot.zoom else 1;
+
+    const sy: f32 = fit.focal / (fit.image_size[1] / 2.0);
+    const sx = sy * shot.height / shot.width;
+    const c = rest.apply(pivot);
+    const shift = [2]f32{ (1 - zoom) * sx * c[0] / c[2], (1 - zoom) * sy * c[1] / c[2] + @as(f32, if (orbit) 2 * lower else 0) };
+    inline for (.{ view.x, view.y, view.z, view.t }, 0..) |axis, i| {
+        frame.view_proj[4 * i ..][0..4].* = .{
+            zoom * sx * axis[0] + shift[0] * axis[2],
+            zoom * sy * axis[1] + shift[1] * axis[2],
+            axis[2] * far / (near - far) + if (i == 3) @as(f32, near) * far / (near - far) else 0,
+            -axis[2],
+        };
+    }
+    const eye = position(view);
+    frame.camera = .{ eye[0], eye[1], eye[2], frame.camera[3] };
+    frame.viewport = .{ shot.width, shot.height, 1 / shot.width, 1 / shot.height };
+    frame.params[1] = zoom * fit.focal * shot.height / fit.image_size[1] / -view.t[2];
+
+    // Every photo was exposed with the sun behind him. Seen from the sunny side the same exposure would burn him out.
+    const sunny = @min(@max((dot(normalize(eye - pivot), sun_dir) + 0.85) / 1.25, 0), 1);
+    const t: Vec = @splat(sunny * sunny * (3 - 2 * sunny));
+    frame.sun_color[0..3].* = sun_color + t * (sunny_color - sun_color);
+    return view;
+}
+
+// Light, estimated from the front reference by fitting shaded and lit skin against the normals of the fitted head.
+// Least squares over 22000 patches of skin and clothes in the front photo. The sun's strength and tint are held down so that skin
+// and leather keep their own color when seen from the lit side; the gold of the rim is in the glints of skin.wgsl.
+const sun_azimuth = -150.0;
+const sun_elevation = 6.0;
+pub const sun_dir: Vec = blk: {
+    const a = std.math.degreesToRadians(sun_azimuth);
+    const e = std.math.degreesToRadians(sun_elevation);
+    break :blk .{ @cos(e) * @sin(a), @sin(e), @cos(e) * @cos(a) };
+};
+const sun_color = Vec{ 1.15, 0.64, 0.27 };
+const sunny_color = Vec{ 0.42, 0.25, 0.2 };
+/// Dim sunset sky and warm ground all around, plus the bright soft sky he faces. Terms as in ambient() of shaders/lighting.wgsl.
+const sh = [9][3]f32{
+    .{ 0.433, 0.380, 0.369 }, .{ 0.127, 0.170, 0.250 }, .{ 0.148, 0.120, 0.092 },
+    .{ 0.048, 0.050, 0.067 }, .{ 0.039, 0.033, 0.027 }, .{ 0.030, 0.018, 0.019 },
+    .{ 0.065, 0.038, 0.024 }, .{ 0.111, 0.090, 0.085 }, .{ 0.067, 0.054, 0.026 },
+};
+
+/// Light never changes, so this runs once. The shadow map covers the given vertices with room for him to move.
+pub fn light(frame: *types.Frame, vertices: []const types.Vertex) void {
+    const right = normalize(cross(.{ 0, 1, 0 }, sun_dir));
+    const up = cross(sun_dir, right);
+    var lo: Vec = @splat(std.math.inf(f32));
+    var hi: Vec = @splat(-std.math.inf(f32));
+    for (vertices) |v| {
+        const p = Vec{ dot(right, v.pos), dot(up, v.pos), dot(sun_dir, v.pos) };
+        lo = @min(lo, p);
+        hi = @max(hi, p);
+    }
+    const margin = 12;
+    const s = @as(Vec, .{ 2, 2, -1 }) / (hi - lo + @as(Vec, @splat(2 * margin)));
+    const t = -s * @as(Vec, .{ (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, hi[2] + margin });
+    inline for (0..3) |i| {
+        frame.sun_view_proj[4 * i ..][0..4].* = .{ s[0] * right[i], s[1] * up[i], s[2] * sun_dir[i], 0 };
+    }
+    frame.sun_view_proj[12..16].* = .{ t[0], t[1], t[2], 1 };
+    frame.sun_dir = .{ sun_dir[0], sun_dir[1], sun_dir[2], 0 };
+    for (&frame.sh, sh) |*out, c| out.* = c ++ .{0};
+    frame.params[0] = 1;
+}
+
+fn projectPixels(frame: *const types.Frame, p: Vec) [3]f32 {
+    const m = &frame.view_proj;
+    var clip: [4]f32 = undefined;
+    for (&clip, 0..) |*c, i| c.* = m[i] * p[0] + m[4 + i] * p[1] + m[8 + i] * p[2] + m[12 + i];
+    return .{
+        (clip[0] / clip[3] * 0.5 + 0.5) * frame.viewport[0],
+        (0.5 - clip[1] / clip[3] * 0.5) * frame.viewport[1],
+        clip[2] / clip[3],
+    };
+}
+
+/// The same projection written out in f64.
+fn projectReference(pose: [6]f32, p: [3]f32) [2]f64 {
+    const yaw: f64, const pitch: f64, const roll: f64 = .{ pose[0], pose[1], pose[2] };
+    const x: f64, const y: f64, const z: f64 = .{ p[0], p[1], p[2] };
+    const x1 = x * @cos(yaw) + z * @sin(yaw);
+    const z1 = z * @cos(yaw) - x * @sin(yaw);
+    const y2 = y * @cos(pitch) - z1 * @sin(pitch);
+    const z2 = y * @sin(pitch) + z1 * @cos(pitch);
+    const px = x1 * @cos(roll) - y2 * @sin(roll) + pose[3];
+    const py = x1 * @sin(roll) + y2 * @cos(roll) + pose[4];
+    const depth = -(z2 + pose[5]);
+    return .{ fit.image_size[0] / 2.0 + px * fit.focal / depth, fit.image_size[1] / 2.0 - py * fit.focal / depth };
+}
+
+test "reference cameras match the plain projection, and the untouched orbit camera shows the first one lower" {
+    var frame = std.mem.zeroes(types.Frame);
+    var shot = Shot{ .width = fit.image_size[0], .height = fit.image_size[1], .yaw = 0, .pitch = 0, .zoom = 1, .camera = 0 };
+    while (shot.camera <= fit.views.len) : (shot.camera += 1) {
+        _ = place(&frame, shot);
+        inline for (@typeInfo(fit.landmarks).@"struct".decl_names) |name| {
+            for (@field(fit.landmarks, name)) |p| {
+                const want = projectReference(fit.views[@max(shot.camera, 1) - 1], p);
+                const got = projectPixels(&frame, p);
+                try std.testing.expectApproxEqAbs(want[0], got[0], 0.01);
+                const down: f32 = if (shot.camera == 0) lower * shot.height else 0;
+                try std.testing.expectApproxEqAbs(want[1] + down, got[1], 0.01);
+                try std.testing.expect(got[2] > 0 and got[2] < 1);
+            }
+        }
+    }
+}
+
+test "orbit and zoom keep the pivot in place" {
+    var frame = std.mem.zeroes(types.Frame);
+    var shot = Shot{ .width = 1000, .height = 1448, .yaw = 0, .pitch = 0, .zoom = 1, .camera = 0 };
+    _ = place(&frame, shot);
+    const want = projectPixels(&frame, pivot);
+    shot.yaw = 0.7;
+    shot.pitch = -0.2;
+    shot.zoom = 3;
+    _ = place(&frame, shot);
+    const got = projectPixels(&frame, pivot);
+    try std.testing.expectApproxEqAbs(want[0], got[0], 0.01);
+    try std.testing.expectApproxEqAbs(want[1], got[1], 0.01);
+}

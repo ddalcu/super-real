@@ -1,0 +1,56 @@
+// Copyright (C) 2026 David Dalcu. Part of super-real, AGPL-3.0 with a credit clause, see NOTICE.
+// Light spreading under the skin: separable blur with the d'Eon and Luebke skin profile (red reaches 5 mm, blue 1 mm).
+// skin.a is coverage * view depth, so it is below nearest() only where the pixel is partly skin.
+@group(1) @binding(0) var scene: texture_2d<f32>;
+@group(1) @binding(1) var skin: texture_2d<f32>;
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i & 2u) * 2.0 - 1.0, 0.0, 1.0);
+}
+
+// All skin lies within 150 mm of the middle of the head, which is 78 mm behind the origin.
+fn nearest() -> f32 {
+  return length(frame.camera.xyz + vec3f(0.0, 0.0, 78.0)) - 150.0;
+}
+
+struct Sum { rgb: vec3f, weight: vec3f }
+
+fn add(sum: ptr<function, Sum>, uv: vec2f, weight: vec3f, center: f32, near: f32) {
+  let s = textureSampleLevel(skin, samp, uv, 0.0);
+  // Full weight within 2 mm of depth, none beyond 6 mm. Depth is unknown on partly covered pixels, so those always count.
+  let w = weight * select(1.0, saturate(1.5 - 0.25 * abs(s.a - center)), min(s.a, center) >= near);
+  (*sum).rgb += s.rgb * w;
+  (*sum).weight += w * min(s.a / near, 1.0);
+}
+
+fn blur(p: vec2f, dir: vec2f) -> vec4f {
+  let c = textureLoad(skin, vec2i(p), 0);
+  if (c.a == 0.0) { return vec4f(0.0); }
+  let near = nearest();
+  let coverage = min(c.a / near, 1.0);
+  let mm = dir * frame.viewport.zw * (frame.params.y * length(frame.camera.xyz) / max(c.a, near));
+  let uv = p * frame.viewport.zw;
+  var s: Sum;
+  s.weight = vec3f(0.3601, 0.6643, 0.7964);
+  s.rgb = c.rgb * s.weight;
+  s.weight *= coverage;
+  add(&s, uv - 0.313 * mm, vec3f(0.1650, 0.1586, 0.1007), c.a, near);
+  add(&s, uv + 0.313 * mm, vec3f(0.1650, 0.1586, 0.1007), c.a, near);
+  add(&s, uv - 1.25 * mm, vec3f(0.1100, 0.0089, 0.0011), c.a, near);
+  add(&s, uv + 1.25 * mm, vec3f(0.1100, 0.0089, 0.0011), c.a, near);
+  add(&s, uv - 2.813 * mm, vec3f(0.0380, 0.0003, 0.0), c.a, near);
+  add(&s, uv + 2.813 * mm, vec3f(0.0380, 0.0003, 0.0), c.a, near);
+  add(&s, uv - 5.0 * mm, vec3f(0.0069, 0.0, 0.0), c.a, near);
+  add(&s, uv + 5.0 * mm, vec3f(0.0069, 0.0, 0.0), c.a, near);
+  return vec4f(s.rgb / s.weight * coverage, c.a);
+}
+
+@fragment fn fs_h(@builtin(position) p: vec4f) -> @location(0) vec4f {
+  return blur(p.xy, vec2f(1.0, 0.0));
+}
+
+// The second pass puts back the fine texture that skin.wgsl kept out of the blur, in scene.a on fully covered pixels.
+@fragment fn fs_v(@builtin(position) p: vec4f) -> @location(0) vec4f {
+  let s = blur(p.xy, vec2f(0.0, 1.0));
+  return vec4f(s.rgb * select(1.0, textureLoad(scene, vec2i(p.xy), 0).a, s.a >= nearest()), s.a);
+}
