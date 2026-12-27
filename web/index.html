@@ -35,7 +35,8 @@
   #panel :focus-visible, canvas:focus-visible { outline: 2px solid #ffc36b; outline-offset: 2px }
   #panel a { color: inherit }
   #panel small { display: block; margin: 4px 2px 0; font-size: 11px; line-height: 1.35; color: #fffa }
-    #panel .line { display: flex; gap: 4px; margin-top: 4px }
+  #panel > small { margin: 0 10px 8px }
+  #panel .line { display: flex; gap: 4px; margin-top: 4px }
   #panel .line > * { flex: 1 }
   #panel .line input + button { flex: none }
   #panel progress { height: 6px; accent-color: #ffc36b }
@@ -68,6 +69,7 @@
   <section id="talk" hidden>
     <h2>Talk with him</h2>
   </section>
+  <small>Powered by <a href="https://github.com/ddalcu/super-real" target="_blank">Super-real</a></small>
 </details>
 <script type="module" src="avatar.js"></script>
 <script type="module" src="panel.js"></script>
