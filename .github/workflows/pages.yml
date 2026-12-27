@@ -32,7 +32,7 @@ jobs:
       - name: Test and build
         run: |
           zig build install test
-          cp LICENSE NOTICE zig-out/web/
+          cp LICENSE NOTICE core/*.license zig-out/web/
       - uses: actions/upload-pages-artifact@v5
         with:
           path: zig-out/web

@@ -6,6 +6,7 @@ const types = @import("types.zig");
 const fit = @import("fit.zig");
 const camera = @import("camera.zig");
 const base = @import("mesh_base.zig");
+const gnm = @import("gnm.zig");
 const V = base.V;
 const dot = base.dot;
 const unit = base.unit;
@@ -61,9 +62,13 @@ const Frame = struct {
 
     inline fn on(vertices: []const types.Vertex, edge: Edge) Frame {
         const origin: V = vertices[edge[0]].pos;
-        const z: V = vertices[edge[2]].normal;
+        const n: V = vertices[edge[2]].normal; // not quite of unit length
         const along = vertices[edge[1]].pos - origin;
-        const x = unit(along - z * splat(dot(along, z)));
+        const square = dot(n, n);
+        const flat = along * splat(square) - n * splat(dot(along, n));
+        const scale = @as(@Vector(2, f32), @splat(1)) / @sqrt(@Vector(2, f32){ square, dot(flat, flat) });
+        const z = n * splat(scale[0]);
+        const x = flat * splat(scale[1]);
         return .{ .origin = origin, .x = x, .y = base.cross(z, x), .z = z };
     }
 };
@@ -130,7 +135,8 @@ fn pack(radius: f32, shade: f32) f32 {
     return @floor(radius * 1000) + @min(shade, 0.999);
 }
 
-pub fn build(gpa: std.mem.Allocator, skin: types.Part) !Hair {
+/// `eyes` are the skin vertices around the eyes.
+pub fn build(gpa: std.mem.Allocator, skin: types.Part, eyes: *const gnm.Eyes) !Hair {
     var scratch: std.heap.ArenaAllocator = .init(gpa);
     defer scratch.deinit();
     const arena = scratch.allocator();
@@ -144,14 +150,12 @@ pub fn build(gpa: std.mem.Allocator, skin: types.Part) !Hair {
     const turn = try arena.alloc(f32, skin.vertices.len); // how much the skin around a vertex tilts and stretches
     @memset(turn, 0);
     for (skin.morphs) |morph| switch (morph.channel) {
-        .blink_l, .blink_r, .squint_l, .squint_r => for (morph.delta, pull[morph.first..][0..morph.delta.len]) |d, *sum| {
+        .eyes_closed_l, .eyes_closed_r, .lid_tightener_l, .lid_tightener_r => for (morph.delta, pull[morph.first..][0..morph.delta.len]) |d, *sum| {
             sum.* += d;
         },
         else => {},
     };
     var firm: std.ArrayList(Edge) = .empty;
-    var lash_lines: [2]std.ArrayList(Edge) = @splat(.empty);
-    var below: std.ArrayList(Edge) = .empty; // skin around the lower lashes
     const linked = try arena.alloc(bool, skin.vertices.len);
     @memset(linked, false);
     for (skin.indices, 0..) |a, at| {
@@ -160,19 +164,10 @@ pub fn build(gpa: std.mem.Allocator, skin: types.Part) !Hair {
         const long = base.length(skin.vertices[b].pos - p);
         if (p[2] < -45 or @abs(p[1]) > 35 or long < 0.03) continue;
         turn[a] = @max(turn[a], base.length(pull[b] - pull[a]) / long);
-        const ends = [2]?Lid{ .of(skin.statics[a]), .of(skin.statics[b]) };
-        if (ends[0]) |from| {
-            // The strips behind the lid edge have its texture place too, but only on the edge a triangle continues to the lid.
-            const c = skin.indices[at - at % 3 + (at + 2) % 3];
-            const third = Lid.of(skin.statics[c]) orelse continue;
-            const to = ends[1] orelse continue;
-            if (from.up < 0.01 and to.up < 0.01 and third.up > 0.01) try lash_lines[from.eye].append(arena, .{ a, b, c }); // the normal of the edge itself jumps where the inside of the lid folds
-            continue;
-        }
         // A long edge and a sound normal, so that small movements do not turn the hair.
-        if (linked[a] or ends[1] != null or long < 0.4 or base.length(skin.vertices[a].normal) < 0.9) continue;
+        if (linked[a] or p[1] < 2 or long < 0.4 or base.length(skin.vertices[a].normal) < 0.9 or base.length(pull[a]) >= 2.5) continue;
         linked[a] = true;
-        if (p[1] < 2) try below.append(arena, .{ a, b, a }) else if (base.length(pull[a]) < 2.5) try firm.append(arena, .{ a, b, a });
+        try firm.append(arena, .{ a, b, a });
     }
     var kept: usize = 0;
     for (firm.items) |edge| if (turn[edge[0]] < 0.45) {
@@ -183,18 +178,18 @@ pub fn build(gpa: std.mem.Allocator, skin: types.Part) !Hair {
 
     const view: View = try .init(arena, skin);
     for (brows) |*hair| brow(skin, &view, firm.items, hair, &strands);
-    for ([2][6][3]f32{ fit.landmarks.eyeL, fit.landmarks.eyeR }, types.eye_center, lash_lines) |marks, center, line| {
-        for (0..upper_lashes) |_| strands.appendAssumeCapacity(lash(random, skin, line.items[random.uintLessThan(usize, line.items.len)], center, true));
+    for ([2][6][3]f32{ fit.landmarks.eyeL, fit.landmarks.eyeR }, types.eye_center, eyes) |marks, center, *lids| {
+        for (0..upper_lashes) |_| strands.appendAssumeCapacity(lash(random, skin, LidEdge.at(skin, &lids[1], random.float(f32))[0], center, true));
         for (0..lower_lashes) |_| {
             // The landmarks are right in the front photo but not in depth: slide them along that camera's ray to the lid.
             const ray = spline(.{ marks[3], marks[4], marks[5], marks[0] }, 0.05 + 0.9 * random.float(f32)) - view.lens;
-            const edge = nearest(skin, below.items, view.lens + unit(ray) * splat(base.length(center - view.lens) - 14));
+            const edge = LidEdge.nearest(skin, &lids[0], view.lens + unit(ray) * splat(base.length(center - view.lens) - 14));
             strands.appendAssumeCapacity(lash(random, skin, edge, center, false));
         }
     }
     try scatter(arena, skin, random, &strands, fuzz_count, fuzz);
     try scatter(arena, skin, random, &strands, stubble_count, stubble);
-    for (lash_lines, 0..) |line, eye| for (0..shut_lashes) |n| strands.appendAssumeCapacity(shutLash(random, skin, eye, line.items, n));
+    for (eyes, 0..) |*lids, eye| for (0..shut_lashes) |n| strands.appendAssumeCapacity(shutLash(random, skin, eye, &lids[1], n));
 
     const rooted = try gpa.alloc(Rooted, strands.items.len);
     for (strands.items, rooted) |s, *out| out.* = s.fix(skin);
@@ -302,7 +297,7 @@ fn brow(skin: types.Part, view: *const View, firm: []const Edge, hair: *align(1)
     }
     if (@abs(far[far.len - 1] - far[0]) > 1.5 * flat) return;
     const root = V{ float(hair.color[0]), float(hair.color[1]), float(hair.color[2]) } / splat(150);
-    const edge = nearest(skin, firm, view.lens + hits[0].ray * splat(far[0]));
+    const edge = nearestOf(skin, firm, view.lens + hits[0].ray * splat(far[0]));
     const parts: usize = if (flat < 6) 1 else 2;
     for (0..parts) |part| {
         const s = strands.addOneAssumeCapacity();
@@ -316,15 +311,30 @@ fn brow(skin: types.Part, view: *const View, firm: []const Edge, hair: *align(1)
     }
 }
 
-/// Place on an upper lid, from its tile in the skin texture.
-const Lid = struct {
-    eye: usize,
-    /// 0 at the lash edge, 1 at the crease.
-    up: f32,
+/// The edge of a lid, from left to right.
+const LidEdge = struct {
+    const Lid = [gnm.eye_columns][gnm.eye_rows]u32;
 
-    fn of(static: types.Static) ?Lid {
-        if (isEar(static) or static.uv[1] <= 0.875) return null;
-        return .{ .eye = if (static.uv[0] < 0.375) 0 else 1, .up = (static.uv[1] * 2048 - 1800) / 240 };
+    /// The normal comes from the row beyond, because that of the edge itself jumps where the inside of the lid folds.
+    fn piece(lid: *const Lid, i: usize) Edge {
+        return .{ lid[i][gnm.lid_edge], lid[i + 1][gnm.lid_edge], lid[i][gnm.lid_edge - 1] };
+    }
+    /// The piece at a share of the way across, and how far along it that is.
+    fn at(skin: types.Part, lid: *const Lid, share: f32) struct { Edge, f32 } {
+        const from = skin.vertices[lid[0][gnm.lid_edge]].pos[0];
+        const to = skin.vertices[lid[lid.len - 1][gnm.lid_edge]].pos[0];
+        const x = base.mix(from, to, share);
+        var i: usize = 0;
+        while (i + 2 < lid.len and skin.vertices[lid[i + 1][gnm.lid_edge]].pos[0] < x) i += 1;
+        const edge = piece(lid, i);
+        const a = skin.vertices[edge[0]].pos[0];
+        const b = skin.vertices[edge[1]].pos[0];
+        return .{ edge, base.clamp01((x - a) / (b - a)) };
+    }
+    fn nearest(skin: types.Part, lid: *const Lid, p: V) Edge {
+        var pieces: [lid.len - 1]Edge = undefined;
+        for (&pieces, 0..) |*e, i| e.* = piece(lid, i);
+        return nearestOf(skin, &pieces, p);
     }
 };
 
@@ -344,14 +354,13 @@ fn lash(random: std.Random, skin: types.Part, edge: Edge, center: V, upper: bool
 }
 
 /// One of the lashes that hang from the closed upper lid. The shader fades them in as the lid comes down; on the open eye the fold hides
-/// them, as in the photos. `line` is the lid edge from left to right.
-fn shutLash(random: std.Random, skin: types.Part, eye: usize, line: []const Edge, n: usize) Strand {
+/// them, as in the photos.
+fn shutLash(random: std.Random, skin: types.Part, eye: usize, lid: *const LidEdge.Lid, n: usize) Strand {
     const inward = 0.06 + 0.72 * (float(n) + random.float(f32)) / shut_lashes; // 0 at the outer corner, 1 at the inner one
-    const at = (if (eye == 0) inward else 1 - inward) * float(line.len);
-    const edge = line[@trunc(at)];
+    const edge, const along = LidEdge.at(skin, lid, if (eye == 0) inward else 1 - inward);
     // z points out of the lid and y up along it.
     const frame: Frame = .on(skin.vertices, edge);
-    const start = base.mix(frame.origin, @as(V, skin.vertices[edge[1]].pos), at - @floor(at));
+    const start = base.mix(frame.origin, @as(V, skin.vertices[edge[1]].pos), along);
     const length = 5 * base.step(-0.3, 0.3, inward) * base.step(1.3, 0.5, inward) * (0.65 + 0.35 * random.float(f32));
     const aside = random.floatNorm(f32) * 0.16;
     var points: [shown]V = undefined;
@@ -373,7 +382,7 @@ fn scatter(arena: std.mem.Allocator, skin: types.Part, random: std.Random, stran
         const a, const b, const c = corners(skin, tri);
         const area = base.length(base.cross(b - a, c - a));
         const static = skin.statics[tri[0]];
-        if (area > 1e-3 and static.ao >= 0.7) total += area * groom.share(a, skin.vertices[tri[0]].normal, isEar(static));
+        if (area > 1e-3 and static.ao >= 0.7) total += area * groom.share(a, skin.vertices[tri[0]].normal, gnm.isEar(static));
         sum.* = total;
     }
     var i: usize = 0;
@@ -385,7 +394,7 @@ fn scatter(arena: std.mem.Allocator, skin: types.Part, random: std.Random, stran
         const u = @sqrt(random.float(f32));
         const start = a + (b - a) * splat(u) + (c - b) * splat(u * random.float(f32));
         const up: V = skin.vertices[tri[0]].normal;
-        const flow: V, const length: f32, const stand: f32 = groom.shape(random, start, isEar(skin.statics[tri[0]]));
+        const flow: V, const length: f32, const stand: f32 = groom.shape(random, start, gnm.isEar(skin.statics[tri[0]]));
         const along = unit(flow - up * splat(dot(flow, up)));
         var points: [shown]V = undefined;
         for (&points, 0..) |*p, k| {
@@ -433,22 +442,17 @@ const stubble = struct {
     }
 };
 
-/// The strip below the head in the skin texture also holds the upper lids, at u = 0.25 to 0.5.
-fn isEar(static: types.Static) bool {
-    return static.uv[1] > 0.875 and (static.uv[0] < 0.25 or static.uv[0] >= 0.5);
-}
-
 fn corners(skin: types.Part, tri: [3]u32) [3]V {
     return .{ skin.vertices[tri[0]].pos, skin.vertices[tri[1]].pos, skin.vertices[tri[2]].pos };
 }
 
 // Not inlined: JavaScript engines keep the caller in slow baseline code until it returns.
-noinline fn nearest(skin: types.Part, edges: []const Edge, p: V) Edge {
+noinline fn nearestOf(skin: types.Part, edges: []const Edge, p: V) Edge {
     var best = edges[0];
     var least = std.math.inf(f32);
     for (edges) |edge| {
         const d = skin.vertices[edge[0]].pos - p;
-        if (dot(d, d) >= least) continue;
+        if (edge[0] == edge[1] or dot(d, d) >= least) continue;
         least = dot(d, d);
         best = edge;
     }
@@ -468,8 +472,9 @@ test "closed lids carry a row of lashes that hangs down, and leave the brows in 
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const gpa = arena.allocator();
-    const head = (try @import("mesh.zig").build(gpa))[0..1];
-    const hair = try build(gpa, head[0]);
+    const built = try @import("mesh.zig").build(gpa);
+    const head = built.parts[0..1];
+    const hair = try build(gpa, head[0], &built.eyes);
     const kernel = try deform.Deform.init(gpa, gpa, head);
     const vertices = try gpa.alloc(types.Vertex, std.mem.alignForward(usize, head[0].vertices.len, deform.lanes));
     const open = try gpa.alloc(types.Strand, hair.strands.len);
@@ -478,8 +483,8 @@ test "closed lids carry a row of lashes that hangs down, and leave the brows in 
     try std.testing.expect(hair.strands.len <= 8000);
     for ([_]@import("rig.zig").Lids{ .shut, .{ .blink = 1, .squint = 0 } }) |lids| {
         var pose = deform.Pose{};
-        for ([_]types.Channel{ .blink_l, .blink_r }) |c| pose.weights[@backingInt(c)] = lids.blink;
-        for ([_]types.Channel{ .squint_l, .squint_r }) |c| pose.weights[@backingInt(c)] = lids.squint;
+        for ([_]types.Channel{ .eyes_closed_l, .eyes_closed_r }) |c| pose.weights[@backingInt(c)] = lids.blink;
+        for ([_]types.Channel{ .lid_tightener_l, .lid_tightener_r }) |c| pose.weights[@backingInt(c)] = lids.squint;
         kernel.run(&pose, vertices);
         hair.update(vertices, shut);
         var count: std.EnumArray(Kind, usize) = .initFill(0);

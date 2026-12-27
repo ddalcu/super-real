@@ -8,18 +8,20 @@ front faces, clip depth 0..1, depth test less. "Left" always means the viewer's 
 
 `core/fit.zig` holds the camera poses of the five reference pictures (view 0 = front) and 3D landmarks. Read it and never copy its numbers.
 
-## Skin UV (rest pose, texture 4096 x 2048)
-With q = p - (0, 0, -80): azimuth a = atan2(q.x, q.z), elevation e = asin(q.y / |q|).
-Head: u = 0.5 + a / 2pi, v = 0.875 * (90deg - e) / 172deg.
-Neck: it begins at elevation e0 = -62deg, rising to -44deg between |a| = 122 and 165deg (`neckTop` in core/mesh_face.zig). It leans back, so there a
-is measured around (0, 0, -80 + lean), lean = -0.5 t^2 / (t + 15), t = max(0, -105 - y). u = 0.5 + a / 2pi. v runs evenly along the skin from
-0.875 * (90deg - e0) / 172deg at the top to 0.8745 at y = -200. Read positions from the mesh; there is no short inverse.
-Ears (strip below v = 0.875): one tile per ear, with U and V in 0..1 per vertex in core/ear.bin.
-u = (2048 + 1024 * side + 8.5 + 1007 * U) / 4096 with side 0 for x < 0 and 1 for x > 0, v = (1792 + 8.5 + 239 * V) / 2048. Both ears use the same
-layout, so the mirror image of a texel is the one 1024 to the side. The tiles also hold the skin around the ears, up to the hole in the head.
-Upper lids (same strip): s = 0 at the outer eye corner to 1 at the inner one, t = 0 at the lash edge to 1 at the crease
-under the fold. u = (1032 + 496 * s) / 4096 for the eye at x < 0, (1544 + 496 * s) / 4096 for the eye at x > 0, v = (1800 + 240 * t) / 2048.
-That leaves 8 texels around each tile; fill them with the nearest color so mipmaps do not bleed. The strip from u = 0 to 0.25 is free.
+## Head standard
+The skin is the mesh of [GNM Head 4](https://github.com/google/GNM), with its vertex numbers and texture layout, and facial movements carry
+its 68 OpenXR names in its order (`Channel` in core/types.zig). There `_l` and `_r` are his own left and right, so `_l` is at x > 0.
+- `core/gnm.bin` holds the standard: 11800 of its quads (the ones that show), texture places, and the vertex loops around eyes and mouth.
+- `core/face.bin` holds the person: where each vertex rests, thickness, baked occlusion, and his shapes. 31 of the 68 have one, all that
+  core/rig.zig uses. The others are empty and do nothing.
+- core/gnm.zig splits every quad into four. The new vertices keep a small offset of their own, which gives 47761 vertices.
+- Eyeballs, tears, teeth and tongue are not GNM's; core/mesh_eye.zig and core/mesh_mouth.zig build them to fit the loops.
+For another person on GNM, replace face.bin, the skin textures, and what is measured on him: core/fit.zig, `eye_center` in core/types.zig
+and the brow hairs in core/brows.bin.
+
+## Skin UV (texture 3072 x 3072)
+The layout of GNM with v running down, so a texture made for GNM is upright and fits as it is. The inside of the mouth is an island at the top
+right. Read places from the mesh. Fill 24 texels around each island with the nearest color so mipmaps do not bleed.
 
 ## Core ABI
 `avatar_init()`, `avatar_update(dt_seconds: f32)`, `avatar_buffer(kind: u32) -> pointer`, `avatar_buffer_len(kind: u32) -> bytes`.
@@ -30,7 +32,7 @@ Pointers and lengths never change after init. Kinds:
 in -1..1, [7] look target active, [8] camera (0 = orbit, 1..5 = exact reference view), [9] freeze (1 = rest pose, no animation; 2 = the same with channel weights from [16..]),
 [10] audio sample count this update, [11] mood (0 none, 1 smile, 2 grin, 3 surprise, 4 sad, 5 angry, 6 kiss, 7 wink, 8 nod, 9 shake), [16..] up to 4096 mono samples at 16 kHz.
 Recorded or generated speech: hand the samples over 60 to 80 ms before they are played, so the lips close in time for m, b and p.
-Geometry modules expose `pub fn build(gpa: std.mem.Allocator) ![]types.Part`. Indices are local to the part; the core offsets them.
+core/mesh.zig (head) and core/clothes.zig build the geometry as a list of `types.Part`. Indices are local to the part; the core offsets them.
 
 ## Rendering
 Vertex slot 0: types.Vertex (location 0 pos, 1 normal). Slot 1: types.Static (location 2 uv, 3 = (ao, aux)). aux on skin = thickness in mm.

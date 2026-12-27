@@ -23,8 +23,8 @@ const PALE = vec3f(1.2, 0.95, 1.3);
 const SKY_DIR = vec3f(0.17, 0.62, 0.766);
 const SKY_COLOR = vec3f(3.40, 1.53, 1.44);
 
-// slope is x along +u, y along -v. The tangent frame comes from screen derivatives, so it follows the animated surface and the
-// ear strip without vertex tangents.
+// slope is x along +u, y along -v. The tangent frame comes from screen derivatives, so it follows the animated surface without vertex
+// tangents.
 fn bump(pos: vec3f, n: vec3f, uv: vec2f, slope: vec2f) -> vec3f {
   let across = cross(n, dpdy(pos));
   let down = cross(dpdx(pos), n);

@@ -83,18 +83,23 @@ pub const Rig = struct {
         const left = @as(Channels, @splat(1)) - mouth * @as(Channels, @splat(@min(1, 1.6 * self.voice.talking)));
         pose.weights = self.face.approach(self.expression(t, @max(0, raised)), speeds, dt) + @as(Channels, feeling) * left;
         // Lids ride on the eyeball: both follow it up and down, the upper one further. Raised brows pull them open.
-        for ([2][3]Channel{ .{ .blink_l, .squint_l, .brow_up_l }, .{ .blink_r, .squint_r, .brow_up_r } }, shut) |channel, blinking| {
+        const lids = [2][4]Channel{
+            .{ .eyes_closed_r, .lid_tightener_r, .inner_brow_raiser_r, .outer_brow_raiser_r },
+            .{ .eyes_closed_l, .lid_tightener_l, .inner_brow_raiser_l, .outer_brow_raiser_l },
+        };
+        for (lids, shut) |channel, blinking| {
             const s = @max(blinking, feeling[@backingInt(channel[0])]);
             const blink = &pose.weights[@backingInt(channel[0])];
             const squint = &pose.weights[@backingInt(channel[1])];
             const brow = &pose.weights[@backingInt(channel[2])];
             brow.* = @min(highest_brow, brow.*);
+            pose.weights[@backingInt(channel[3])] = brow.*; // his brows go up as one
             const surprise = ease(brow.* * 2 / highest_brow - 1);
             const ride = Lids{ .blink = std.math.clamp(-1.4 * raised, -0.25, 0.35), .squint = squint.* - @min(0.4, 1.5 * @abs(raised)) };
             blink.* = mix(mix(ride.blink, @min(ride.blink, Lids.startled.blink), surprise), Lids.shut.blink, s);
             squint.* = mix(mix(ride.squint, @min(ride.squint, Lids.startled.squint), surprise), Lids.shut.squint, s);
         }
-        pose.weights[@backingInt(Channel.brow_down)] += 0.08 * shut[0];
+        for ([_]Channel{ .brow_lowerer_l, .brow_lowerer_r }) |c| pose.weights[@backingInt(c)] += 0.08 * shut[0];
 
         // Eyes roll down a little under closing lids.
         self.aim(&pose, self.eyes.at + @as(Angles, .{ 0, -0.03 * shut[0] }), distance);
@@ -131,15 +136,15 @@ pub const Rig = struct {
         const quiet = 1 - 0.7 * voice.talking;
         const amused = if (self.mood != 0) 0 else 0.06 * wander(0.23 * t, 10) + 0.8 * @max(0, wander(0.3 * t, 11) - 0.35);
         const narrow = 0.05 * wander(0.31 * t, 12) + 0.5 * @max(0, amused);
-        set(&out, .smile_l, amused * quiet * (0.65 + 0.15 * wander(0.4 * t, 13)));
-        set(&out, .smile_r, amused * quiet * (0.85 + 0.15 * wander(0.37 * t, 14)));
-        set(&out, .cheek_raise, 0.6 * @max(0, amused) + 0.12 * voice.emphasis);
-        set(&out, .squint_l, narrow * (1 + 0.25 * wander(0.45 * t, 15)));
-        set(&out, .squint_r, narrow * (1 + 0.25 * wander(0.41 * t, 16)));
+        set(&out, "lip_corner_puller_r", amused * quiet * (0.65 + 0.15 * wander(0.4 * t, 13)));
+        set(&out, "lip_corner_puller_l", amused * quiet * (0.85 + 0.15 * wander(0.37 * t, 14)));
+        set(&out, "cheek_raiser", 0.6 * @max(0, amused) + 0.12 * voice.emphasis);
+        set(&out, "lid_tightener_r", narrow * (1 + 0.25 * wander(0.45 * t, 15)));
+        set(&out, "lid_tightener_l", narrow * (1 + 0.25 * wander(0.41 * t, 16)));
         const lift = 1.5 * raised + 0.35 * voice.emphasis * @max(0, wander(0.9 * t, 17));
-        set(&out, .brow_up_l, @min(highest_brow, lift + 0.25 * @max(0, wander(0.43 * t, 18) - 0.25)));
-        set(&out, .brow_up_r, @min(highest_brow, lift + 0.25 * @max(0, wander(0.41 * t, 19) - 0.25)));
-        set(&out, .brow_down, 0.20 * @max(0, wander(0.37 * t, 20) - 0.25));
+        set(&out, "inner_brow_raiser_r", @min(highest_brow, lift + 0.25 * @max(0, wander(0.43 * t, 18) - 0.25)));
+        set(&out, "inner_brow_raiser_l", @min(highest_brow, lift + 0.25 * @max(0, wander(0.41 * t, 19) - 0.25)));
+        set(&out, "brow_lowerer", 0.20 * @max(0, wander(0.37 * t, 20) - 0.25));
         speak(voice, &out);
         return out;
     }
@@ -165,13 +170,14 @@ fn speak(voice: *const Voice, out: *Channels) void {
     const hiss = free * lips.hiss;
     // The pucker shuts the sides of the mouth against the jaw, so the two go together.
     const pucker_weight = (active - shut) * round * (1 - 0.8 * lips.open);
-    set(out, .jaw_open, 0.02 * free + 0.64 * open + 0.28 * pucker_weight + 0.42 * spread * (1 - lips.hiss) + 0.03 * teeth);
-    set(out, .lips_wide, 0.3 * spread);
-    set(out, .lips_pucker, pucker_weight);
-    set(out, .lips_press, 0.8 * shut);
-    set(out, .upper_lip_up, 0.05 * open + 0.05 * spread + 0.2 * hiss);
-    set(out, .lower_lip_down, (0.55 * open + 0.4 * @max(spread, hiss)) * (1 - 0.5 * round) + 0.7 * teeth);
-    set(out, .lower_lip_in, 0.5 * teeth);
+    set(out, "jaw_drop", 0.02 * free + 0.64 * open + 0.28 * pucker_weight + 0.42 * spread * (1 - lips.hiss) + 0.03 * teeth);
+    set(out, "lip_stretcher", 0.3 * spread);
+    set(out, "lip_pucker", pucker_weight);
+    set(out, "lip_pressor", 0.8 * shut);
+    set(out, "upper_lip_raiser", 0.05 * open + 0.05 * spread + 0.2 * hiss);
+    set(out, "lower_lip_depressor", (0.55 * open + 0.4 * @max(spread, hiss)) * (1 - 0.5 * round) + 0.7 * teeth);
+    set(out, "lip_suck_lb", 0.5 * teeth);
+    set(out, "lip_suck_rb", 0.5 * teeth);
 }
 
 /// What the host can ask him to show, on top of all he does by himself. `sway` is how far the head swings, in radians.
@@ -179,13 +185,13 @@ const Mood = struct { face: Channels = @splat(0), sway: Angles = @splat(0) };
 /// In the order of input[11], see ENGINE.md.
 const moods = [_]Mood{
     .{},
-    .{ .face = face(.{ .{ .smile_l, 0.85 }, .{ .smile_r, 0.95 }, .{ .cheek_raise, 0.5 }, .{ .squint_l, 0.35 }, .{ .squint_r, 0.35 } }) },
-    .{ .face = face(.{ .{ .smile_l, 0.9 }, .{ .smile_r, 0.95 }, .{ .cheek_raise, 0.5 }, .{ .squint_l, 0.35 }, .{ .squint_r, 0.35 }, .{ .jaw_open, 0.23 }, .{ .upper_lip_up, 0.36 }, .{ .lower_lip_down, 0.29 } }) },
-    .{ .face = face(.{ .{ .brow_up_l, highest_brow }, .{ .brow_up_r, highest_brow }, .{ .jaw_open, 0.42 }, .{ .lips_pucker, 0.6 }, .{ .lower_lip_down, 0.08 } }) },
-    .{ .face = face(.{ .{ .frown, 1 }, .{ .brow_down, 0.15 } }) },
-    .{ .face = face(.{ .{ .brow_down, 0.6 }, .{ .nose_wrinkle, 0.5 }, .{ .squint_l, 0.5 }, .{ .squint_r, 0.5 }, .{ .lips_press, 0.6 } }) },
-    .{ .face = face(.{ .{ .lips_pucker, 1 }, .{ .jaw_open, 0.3 }, .{ .brow_up_l, 0.15 }, .{ .brow_up_r, 0.15 } }) },
-    .{ .face = face(.{ .{ .blink_r, 1 }, .{ .smile_r, 0.7 }, .{ .smile_l, 0.25 }, .{ .cheek_raise, 0.3 } }) },
+    .{ .face = face(.{ .{ "lip_corner_puller_r", 0.85 }, .{ "lip_corner_puller_l", 0.95 }, .{ "cheek_raiser", 0.5 }, .{ "lid_tightener_r", 0.35 }, .{ "lid_tightener_l", 0.35 } }) },
+    .{ .face = face(.{ .{ "lip_corner_puller_r", 0.9 }, .{ "lip_corner_puller_l", 0.95 }, .{ "cheek_raiser", 0.5 }, .{ "lid_tightener_r", 0.35 }, .{ "lid_tightener_l", 0.35 }, .{ "jaw_drop", 0.23 }, .{ "upper_lip_raiser", 0.36 }, .{ "lower_lip_depressor", 0.29 } }) },
+    .{ .face = face(.{ .{ "inner_brow_raiser", highest_brow }, .{ "jaw_drop", 0.42 }, .{ "lip_pucker", 0.6 }, .{ "lower_lip_depressor", 0.08 } }) },
+    .{ .face = face(.{ .{ "lip_corner_depressor", 1 }, .{ "brow_lowerer", 0.15 } }) },
+    .{ .face = face(.{ .{ "brow_lowerer", 0.6 }, .{ "nose_wrinkler", 0.5 }, .{ "lid_tightener_r", 0.5 }, .{ "lid_tightener_l", 0.5 }, .{ "lip_pressor", 0.6 } }) },
+    .{ .face = face(.{ .{ "lip_pucker", 1 }, .{ "jaw_drop", 0.3 }, .{ "inner_brow_raiser", 0.15 } }) },
+    .{ .face = face(.{ .{ "eyes_closed_l", 1 }, .{ "lip_corner_puller_l", 0.7 }, .{ "lip_corner_puller_r", 0.25 }, .{ "cheek_raiser", 0.3 } }) },
     .{ .sway = .{ 0, 0.09 } },
     .{ .sway = .{ 0.15, 0 } },
 };
@@ -221,12 +227,20 @@ const resting = blk: {
 /// The channels that follow the voice.
 const mouth: Channels = blk: {
     var s: Channels = @splat(0);
-    for (.{ .jaw_open, .lips_pucker, .lips_wide, .lips_press, .upper_lip_up, .lower_lip_down, .lower_lip_in }) |c| set(&s, c, 1);
+    for (.{ "jaw_drop", "lip_pucker", "lip_stretcher", "lip_pressor", "upper_lip_raiser", "lower_lip_depressor", "lip_suck_" }) |name| set(&s, name, 1);
     break :blk s;
 };
 
-fn set(channels: *Channels, comptime channel: Channel, value: f32) void {
-    channels[@backingInt(channel)] = value;
+/// Sets every channel whose name begins like this, so both sides at once where `name` leaves the side open.
+fn set(channels: *Channels, comptime name: []const u8, value: f32) void {
+    const which: @Vector(channel_count, bool) = comptime blk: {
+        @setEvalBranchQuota(10000);
+        var found: [channel_count]bool = undefined;
+        for (&found, @typeInfo(Channel).@"enum".field_names) |*yes, channel| yes.* = std.mem.startsWith(u8, channel, name);
+        if (!@reduce(.Or, @as(@Vector(channel_count, bool), found))) @compileError("no channel begins with " ++ name);
+        break :blk found;
+    };
+    channels.* = @select(f32, which, @as(Channels, @splat(value)), channels.*);
 }
 
 fn length(v: Vec) f32 {
@@ -383,14 +397,14 @@ test "voices shape the mouth" {
     try expect(a[jaw] > 0.2 and a[jaw] > 2 * i[jaw] and a[jaw] > 1.5 * u[jaw]);
     try expect(m[jaw] < 0.06 and m[press] > 0.35);
     try expect(u[pucker] > 0.6 and u[pucker] > 2 * i[pucker] and u[pucker] > 1.5 * a[pucker]);
-    try expect(s[jaw] < 0.1 and s[@backingInt(Channel.lower_lip_down)] > 0.25);
+    try expect(s[jaw] < 0.1 and s[@backingInt(Channel.lower_lip_depressor_l)] > 0.25);
     const end = speaker.say(60, .{ 750, 1200, 2500 }, 0, 0);
-    for (end[jaw..]) |w| try expect(@abs(w) < 0.01);
+    try expect(@reduce(.Max, @abs(@as(Channels, end) * mouth)) < 0.01);
 }
 
-const jaw = @backingInt(Channel.jaw_open);
-const press = @backingInt(Channel.lips_press);
-const pucker = @backingInt(Channel.lips_pucker);
+const jaw = @backingInt(Channel.jaw_drop);
+const press = @backingInt(Channel.lip_pressor_l);
+const pucker = @backingInt(Channel.lip_pucker_l);
 var test_frame: types.Frame = undefined;
 const front = camera.Shot{ .width = 1086, .height = 1448, .yaw = 0, .pitch = 0, .zoom = 1, .camera = 0 };
 

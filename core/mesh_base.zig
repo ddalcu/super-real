@@ -36,9 +36,6 @@ pub inline fn step(a: f32, b: f32, x: f32) f32 {
 pub inline fn bell(x: f32) f32 {
     return @exp(-x * x);
 }
-pub inline fn mirror(p: V) V {
-    return .{ -p[0], p[1], p[2] };
-}
 pub inline fn float(x: anytype) f32 {
     return @floatFromInt(x);
 }
@@ -82,7 +79,7 @@ pub const Mesh = struct {
     head_weight: std.ArrayList(f32) = .empty,
     ao: []f32 = &.{},
     tris: std.ArrayList([3]u32) = .empty,
-    /// Vertices at one place that must share a normal although their uv differs.
+    /// Vertices at one place that must share a normal although their uv differs: the first of them, and another.
     welds: std.ArrayList([2]u32) = .empty,
     morphs: std.ArrayList(types.Morph) = .empty,
 
@@ -118,10 +115,8 @@ pub const Mesh = struct {
             const n = cross(p[t[1]] - p[t[0]], p[t[2]] - p[t[0]]);
             for (t) |i| m.normal[i] += n;
         }
-        for (m.welds.items) |w| {
-            const n = m.normal[w[0]] + m.normal[w[1]];
-            for (w) |i| m.normal[i] = n;
-        }
+        for (m.welds.items) |w| m.normal[w[0]] += m.normal[w[1]];
+        for (m.welds.items) |w| m.normal[w[1]] = m.normal[w[0]];
         for (m.normal) |*n| n.* = unit(n.*);
     }
 

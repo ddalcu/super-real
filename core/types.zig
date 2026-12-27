@@ -20,12 +20,19 @@ pub const Frame = extern struct {
     params: [4]f32,
 };
 
-/// Facial controls, 0..1. "l" is the viewer's left, x < 0.
+/// The facial movements of GNM Head, 0..1, in its order and under its names, which are those of OpenXR. "l" is his own left, x > 0.
+/// He has no shape of his own yet for those that rig.zig never uses. They do nothing.
 pub const Channel = enum {
-    blink_l, blink_r, squint_l, squint_r,
-    brow_up_l, brow_up_r, brow_down,
-    smile_l, smile_r, frown, cheek_raise, nose_wrinkle,
-    jaw_open, lips_pucker, lips_wide, lips_press, upper_lip_up, lower_lip_down, lower_lip_in,
+    brow_lowerer_l, brow_lowerer_r, cheek_puff_l, cheek_puff_r, cheek_raiser_l, cheek_raiser_r, cheek_suck_l, cheek_suck_r,
+    chin_raiser_b, chin_raiser_t, dimpler_l, dimpler_r, eyes_closed_l, eyes_closed_r, eyes_look_down_l, eyes_look_down_r,
+    eyes_look_left_l, eyes_look_left_r, eyes_look_right_l, eyes_look_right_r, eyes_look_up_l, eyes_look_up_r, inner_brow_raiser_l,
+    inner_brow_raiser_r, jaw_drop, jaw_sideways_left, jaw_sideways_right, jaw_thrust, lid_tightener_l, lid_tightener_r,
+    lip_corner_depressor_l, lip_corner_depressor_r, lip_corner_puller_l, lip_corner_puller_r, lip_funneler_lb, lip_funneler_lt,
+    lip_funneler_rb, lip_funneler_rt, lip_pressor_l, lip_pressor_r, lip_pucker_l, lip_pucker_r, lip_stretcher_l, lip_stretcher_r,
+    lip_suck_lb, lip_suck_lt, lip_suck_rb, lip_suck_rt, lip_tightener_l, lip_tightener_r, lips_toward, lower_lip_depressor_l,
+    lower_lip_depressor_r, mouth_left, mouth_right, nose_wrinkler_l, nose_wrinkler_r, outer_brow_raiser_l, outer_brow_raiser_r,
+    upper_lid_raiser_l, upper_lid_raiser_r, upper_lip_raiser_l, upper_lip_raiser_r, tongue_out, tongue_left, tongue_right, tongue_up,
+    tongue_down,
 };
 
 /// Offsets in mm for one channel, covering vertices first .. first + delta.len of its part.

@@ -51,7 +51,8 @@ const Avatar = struct {
 
     /// Fills self in place. `gpa` backs what stays. `temporary` has to reuse what is freed: WASM memory never shrinks.
     fn init(self: *Avatar, gpa: std.mem.Allocator, temporary: std.mem.Allocator) !void {
-        const modules = [_][]const types.Part{ try @import("mesh.zig").build(temporary), try @import("clothes.zig").build(temporary) };
+        const head = try @import("mesh.zig").build(temporary);
+        const modules = [_][]const types.Part{ head.parts, try @import("clothes.zig").build(temporary) };
         defer for (modules) |module| free(temporary, module);
         var scratch_arena: std.heap.ArenaAllocator = .init(temporary);
         defer scratch_arena.deinit();
@@ -88,13 +89,9 @@ const Avatar = struct {
         }
 
         self.skin_len = parts.items[0].vertices.len;
-        self.lips = @import("mesh_mouth.zig").lipEdges(parts.items[0].vertices);
+        self.lips = head.lips;
         self.lip_rest = parts.items[0].vertices[self.lips[1]].pos;
-        const opaque_len = self.draws[draw_order.len - 1].first_index; // all but the tear film
-        try @import("occlusion.zig").apply(scratch, self.vertices[0..vertex_count], self.statics[0..self.skin_len], self.indices[0..opaque_len]);
-        var skin = parts.items[0];
-        skin.statics = self.statics[0..self.skin_len]; // with the contact shadow
-        self.hair = try @import("hair.zig").build(gpa, skin);
+        self.hair = try @import("hair.zig").build(gpa, parts.items[0], &head.eyes);
         self.strands = try gpa.alloc(types.Strand, self.hair.strands.len);
         self.deform = try .init(gpa, scratch, parts.items);
         self.rig = .{};
@@ -128,7 +125,7 @@ const Avatar = struct {
 
         self.deform.run(&pose, self.vertices);
         self.hair.update(self.vertices[0..self.skin_len], self.strands);
-        for (types.eye_center, self.rig.gaze, &frame.eye, &frame.gaze, frame.sh[0..2], [2][2]types.Channel{ .{ .blink_l, .squint_l }, .{ .blink_r, .squint_r } }) |center, gaze, *eye, *out, *sh, lids| {
+        for (types.eye_center, self.rig.gaze, &frame.eye, &frame.gaze, frame.sh[0..2], [2][2]types.Channel{ .{ .eyes_closed_r, .lid_tightener_r }, .{ .eyes_closed_l, .lid_tightener_l } }) |center, gaze, *eye, *out, *sh, lids| {
             const at = pose.head.apply(center);
             eye.* = .{ at[0], at[1], at[2], types.eye_radius };
             out.* = .{ gaze[0], gaze[1], gaze[2], self.rig.pupil };
@@ -241,4 +238,20 @@ test "init is the only allocation, buffers never move, and freeze restores the r
         const now = self.buffer(@intCast(kind));
         try std.testing.expect(b.ptr == now.ptr and b.len == now.len);
     }
+}
+
+test "a wink shuts his own left eye, at x > 0" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const self = try arena.allocator().create(Avatar);
+    try self.init(arena.allocator(), std.testing.allocator);
+    self.input.mood = 7;
+    var least: [2]f32 = @splat(1); // over a second, so that a blink of both eyes does not count
+    for (0..180) |i| {
+        self.update(1.0 / 60.0);
+        if (i >= 120) for (&least, self.frame.sh[0..2]) |*l, sh| {
+            l.* = @min(l.*, sh[3]);
+        };
+    }
+    try std.testing.expect(least[0] < 0.1 and least[1] > 0.9);
 }

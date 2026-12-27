@@ -35,7 +35,7 @@ pub fn build(gpa: std.mem.Allocator) ![]types.Part {
     return parts;
 }
 
-/// Share of the head's motion that cloth picks up: that of the skin (mesh_skin.zig) where it touches, nothing further out.
+/// Share of the head's motion that cloth picks up: that of the skin (gnm.zig) where it touches, nothing further out.
 fn neckFollow(p: V) f32 {
     const reach = std.math.hypot(p[0] - 4.9, p[2] + 92) - 70; // from a neck of 70 mm radius, as in the photos
     return base.step(-190, -108, p[1] + 0.35 * (p[2] + 35)) * base.step(24, 3, reach);

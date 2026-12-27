@@ -2,7 +2,8 @@
 //! Turns the rest pose into this frame's vertices: facial morphs, then the blend between body and head motion, then the eyeballs.
 //!
 //! Vertices are processed four at a time as Groups, [x, y, z, normal x, normal y, normal z] of four lanes each. A morph also
-//! carries the change of the rebuilt normals, so posing never walks the triangles and normals cost the same as positions.
+//! carries the change of the rebuilt normals, so posing never walks the triangles and normals cost the same as positions. They
+//! leave here with any length, because the shaders normalize them per pixel anyway.
 const std = @import("std");
 const types = @import("types.zig");
 const camera = @import("camera.zig");
@@ -175,10 +176,7 @@ inline fn place(g: *const Group, m: *const Matrix) Group {
         pos[k] = p[k] + (m[0][k] * p[0] + m[1][k] * p[1] + m[2][k] * p[2] + m[3][k]);
         normal[k] = n[k] + (m[0][k] * n[0] + m[1][k] * n[1] + m[2][k] * n[2]);
     }
-    // A pole or cap center may come without a normal; it must not turn into NaN, which would spread through the skin blur.
-    const square = @max(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2], @as(Lane, @splat(1e-12)));
-    const s = @as(Lane, @splat(1)) / @sqrt(square);
-    return interleave(.{ pos[0], pos[1], pos[2], s * normal[0], s * normal[1], s * normal[2] });
+    return interleave(pos ++ normal);
 }
 
 /// Four lanes of six values to four consecutive vertices.
@@ -384,8 +382,6 @@ fn scalar(gpa: std.mem.Allocator, part: types.Part, pose: *const Pose) ![]types.
             v.pos[k] = p[k] + (column[0] * p[0] + column[1] * p[1] + column[2] * p[2] + column[3]);
             v.normal[k] = n[k] + (column[0] * n[0] + column[1] * n[1] + column[2] * n[2]);
         }
-        const s = 1 / @sqrt(v.normal[0] * v.normal[0] + v.normal[1] * v.normal[1] + v.normal[2] * v.normal[2]);
-        for (&v.normal) |*x| x.* *= s;
     }
     return out;
 }
@@ -417,11 +413,11 @@ fn scalarNormals(gpa: std.mem.Allocator, part: types.Part, delta: []const [3]f32
 }
 
 test "lids clear the eyeballs on their way, and shut without a gap" {
-    const skin = @import("mesh_skin.zig");
+    const eyeball = @import("mesh_eye.zig").eyeball;
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const gpa = arena.allocator();
-    const head = (try @import("mesh.zig").build(gpa))[0..1];
+    const head = (try @import("mesh.zig").build(gpa)).parts[0..1];
     const kernel = try Deform.init(gpa, gpa, head);
     const out = try gpa.alloc(types.Vertex, std.mem.alignForward(usize, head[0].vertices.len, lanes));
 
@@ -432,8 +428,8 @@ test "lids clear the eyeballs on their way, and shut without a gap" {
     // Startled, looking up, looking down, smiling, at rest, and on the way into a blink.
     for ([_]Lids{ .startled, .{ .blink = -0.25, .squint = -0.4 }, .{ .blink = 0.35, .squint = -0.4 }, .{ .blink = 0, .squint = 0.4 }, .{ .blink = 0, .squint = 0 }, .{ .blink = 0.25, .squint = 0.5 }, .{ .blink = 0.4, .squint = 0.8 }, .shut }) |lids| {
         var pose = Pose{};
-        for ([_]types.Channel{ .blink_l, .blink_r }) |c| pose.weights[@backingInt(c)] = lids.blink;
-        for ([_]types.Channel{ .squint_l, .squint_r }) |c| pose.weights[@backingInt(c)] = lids.squint;
+        for ([_]types.Channel{ .eyes_closed_l, .eyes_closed_r }) |c| pose.weights[@backingInt(c)] = lids.blink;
+        for ([_]types.Channel{ .lid_tightener_l, .lid_tightener_r }) |c| pose.weights[@backingInt(c)] = lids.squint;
         kernel.run(&pose, out);
         for (types.eye_center) |center| {
             var skin_at: [@as(usize, columns)][@as(usize, rows)]f32 = @splat(@splat(0));
@@ -462,7 +458,7 @@ test "lids clear the eyeballs on their way, and shut without a gap" {
                 for (0..@as(usize, rows)) |y| {
                     const ray = Vec{ (@as(f32, @floatFromInt(x)) + 0.5) / columns * 1.5 - 0.75, (@as(f32, @floatFromInt(y)) + 0.5) / rows * 1.2 - 0.6, 1 };
                     const away = camera.dot(camera.normalize(ray), camera.normalize(gaze));
-                    const bare = skin_at[x][y] * @sqrt(camera.dot(ray, ray)) < skin.eyeball(std.math.acos(@min(away, 1)));
+                    const bare = skin_at[x][y] * @sqrt(camera.dot(ray, ray)) < eyeball(std.math.acos(@min(away, 1)));
                     if (bare and !before) gaps += 1;
                     before = bare;
                 }

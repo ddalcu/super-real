@@ -23,5 +23,7 @@ Work by others, under its own license
 
 - core/voice.bin was trained on the CMU ARCTIC speech databases, Copyright (c) 2003 to 2005 Carnegie Mellon University. The terms are in
   core/voice.bin.license.
+- core/gnm.bin comes from GNM Head 4 by Google (https://github.com/google/GNM), under the Apache License 2.0, and was changed: only the
+  quads that show, sorted, with v flipped. The terms are in core/gnm.bin.license.
 - web/mote is Mote, Copyright (c) 2026 David Dalcu, under the MIT License. Its LICENSE and NOTICE are in that folder.
 - The language model is not part of super-real. The page downloads it from Hugging Face on request, under the LFM Open License.

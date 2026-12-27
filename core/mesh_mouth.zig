@@ -7,8 +7,6 @@
 const std = @import("std");
 const base = @import("mesh_base.zig");
 const types = @import("types.zig");
-const skin = @import("mesh_skin.zig");
-const swingJaw = @import("mesh_morph.zig").swingJaw;
 const V = base.V;
 const float = base.float;
 const splat = base.splat;
@@ -238,6 +236,13 @@ pub const Mouth = struct {
     mesh: base.Mesh,
     /// Per vertex: 1 moves with the jaw, 0 stays with the skull.
     jaw: []const f32,
+
+    /// Opens it along with the skin.
+    pub fn swing(m: *Mouth, gpa: base.Allocator) !void {
+        const delta = try m.mesh.arena.alloc(V, m.jaw.len);
+        for (delta, m.mesh.pos.items, m.jaw) |*d, p, w| d.* = swingJaw(p, w);
+        try m.mesh.morph(gpa, .jaw_drop, delta);
+    }
 };
 pub fn build(arena: base.Allocator) !Mouth {
     var m = base.Mesh{ .arena = arena };
@@ -283,25 +288,17 @@ pub fn build(arena: base.Allocator) !Mouth {
     return .{ .mesh = m, .jaw = jaw };
 }
 
-/// Skin vertices in the middle of the lower and the upper lip edge. At rest they touch, so each is the other's nearest neighbor.
-pub fn lipEdges(head: []const types.Vertex) [2]u32 {
-    const low = skin.mouth_row * skin.cols + skin.cols / 2; // no ear is cut out of the grid rows below the mouth
-    const at: V = head[low].pos;
-    var high: usize = 0;
-    for (head, 0..) |v, i| {
-        if (i != low and base.length(@as(V, v.pos) - at) < base.length(@as(V, head[high].pos) - at)) high = i;
-    }
-    return .{ low, @intCast(high) };
-}
-test lipEdges {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    var head = try skin.build(arena.allocator());
-    try head.mesh.computeNormals();
-    const slit = &head.slits[0];
-    const middle = slit.strips[0].len / 2;
-    const part = try head.mesh.finish(arena.allocator(), .skin);
-    try std.testing.expectEqual([2]u32{ slit.strips[0][middle][0], slit.strips[1][middle][0] }, lipEdges(part.vertices));
+/// Opening turns the jaw about a line 14 mm in front of the ear canals, while that line itself glides forward and down on the skull.
+const hinge = V{ 0, -20, -79 };
+const jaw_angle = 0.19;
+const jaw_glide = V{ 0, -2, 7 };
+
+/// How far a point that belongs to the jaw moves.
+fn swingJaw(p: V, weight: f32) V {
+    const c = @cos(jaw_angle * weight);
+    const s = @sin(jaw_angle * weight);
+    const q = p - hinge;
+    return V{ q[0], q[1] * c - q[2] * s, q[2] * c + q[1] * s } - q + jaw_glide * splat(weight);
 }
 
 /// Light that reaches a vertex through the opening between the lips, 1 where it sees nothing but the world outside.

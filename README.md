@@ -44,6 +44,8 @@ color. The textures were made by comparing the render with the pictures and corr
 ## Sources
 
 - **Lip movement:** the weights in `core/voice.bin` were trained on the CMU ARCTIC speech recordings. Their license is in `core/voice.bin.license`.
+- **Head standard:** the skin uses the mesh, texture layout and movement names of [GNM Head](https://github.com/google/GNM) by Google, under
+  the Apache License 2.0. The license is in `core/gnm.bin.license`.
 - **Shapes:** made from the pictures with the help of Pixal3D scans, generated on MLX-Serve.
 - **Language model:** not part of this project. The page downloads it from Hugging Face on request, under the LFM Open License.
 
