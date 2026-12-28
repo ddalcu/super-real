@@ -7,7 +7,7 @@ const button = document.querySelector('#mic');
 
 const SAMPLES = 4;
 const HDR = 'rgba16float';
-const FRAME = 0, VERTICES = 1, STATICS = 2, INDICES = 3, DRAWS = 4, STRANDS = 5, INPUT = 6; // avatar_buffer kinds
+const FRAME = 0, VERTICES = 1, STATICS = 2, INDICES = 3, DRAWS = 4, STRANDS = 5, INPUT = 6, GUIDE = 7; // avatar_buffer kinds
 const STRAND_BYTES = 128;
 const TEAR = 2;
 const MATERIALS = [['skin', 'fs'], ['eye', 'fs'], ['eye', 'fs_tear'], ['mouth', 'fs'], // indexed by types.Material
@@ -322,6 +322,8 @@ export const conversation = { active: false, attentive: false };
 let draw; // missing while there is no GPU device
 let core;
 export let input; // buffer kind 6
+export let guide; // buffer kind 7: leads his head and face
+export const beforeFrame = new Set(); // functions to call before each update with its time, such as one that writes the guide
 let last = 0;
 export function frame(now) {
   const elapsed = Math.max(1, now - last);
@@ -340,6 +342,7 @@ export function frame(now) {
   }
   if (canvas.width !== input[0]) canvas.width = input[0];
   if (canvas.height !== input[1]) canvas.height = input[1];
+  for (const prepare of beforeFrame) prepare(now);
   core.avatar_update(elapsed / 1000);
   const start = performance.now();
   draw();
@@ -411,7 +414,7 @@ button.onclick = async () => {
   button.disabled = true;
   const audio = new AudioContext(); // must be created during the click
   let stream;
-  stopMicrophone = () => {
+  const stop = stopMicrophone = () => {
     stream?.getTracks().forEach(track => track.stop());
     audio.close();
     stopMicrophone = undefined;
@@ -419,16 +422,19 @@ button.onclick = async () => {
   };
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    await audio.audioWorklet.addModule('mic.js');
+    if (stopMicrophone === stop) await audio.audioWorklet.addModule('mic.js');
+    if (stopMicrophone !== stop) return stream.getTracks().forEach(track => track.stop()); // no longer wanted
     const node = new AudioWorkletNode(audio, 'mic');
     node.port.onmessage = hear;
     audio.createMediaStreamSource(stream).connect(node).connect(audio.destination); // silent, but keeps the node running
     button.setAttribute('aria-pressed', true);
   } catch (error) {
-    stopMicrophone();
+    if (stopMicrophone !== stop) return;
+    stop();
     button.title = `Microphone unavailable: ${error.message}`;
+  } finally {
+    button.disabled = false;
   }
-  button.disabled = false;
 };
 
 async function boot() {
@@ -438,6 +444,7 @@ async function boot() {
   memory.grow((started.byteLength - memory.buffer.byteLength) / 65536);
   new Uint8Array(memory.buffer).set(new Uint8Array(started));
   input = new Float32Array(memory.buffer, avatar_buffer(INPUT), avatar_buffer_len(INPUT) / 4);
+  guide = new Float32Array(memory.buffer, avatar_buffer(GUIDE), avatar_buffer_len(GUIDE) / 4);
   return exports;
 }
 

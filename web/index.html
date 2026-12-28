@@ -30,11 +30,11 @@
   #panel button { cursor: pointer }
   #panel button:hover { background: #ffffff33 }
   #panel button[aria-pressed=true] { background: #fff; color: #171412 }
-  #panel button:disabled { opacity: .5; cursor: default }
+  #panel button:disabled, #panel [inert] { opacity: .5; cursor: default }
   #panel .wide { width: 100% }
   #panel :focus-visible, canvas:focus-visible { outline: 2px solid #ffc36b; outline-offset: 2px }
   #panel a { color: inherit }
-  #panel small { display: block; margin: 4px 2px 0; font-size: 11px; line-height: 1.35; color: #fffa }
+  #panel small { display: block; margin: 4px 2px 0; font-size: 11px; line-height: 1.35; color: #fffa; overflow-wrap: anywhere }
   #panel > small { margin: 0 10px 8px }
   #panel .line { display: flex; gap: 4px; margin-top: 4px }
   #panel .line > * { flex: 1 }

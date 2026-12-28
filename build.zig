@@ -13,7 +13,7 @@ pub fn build(b: *std.Build) void {
     const site = b.addWriteFiles();
     _ = site.addCopyFile(wasm.getEmittedBin(), "avatar.wasm");
     _ = site.addCopyDirectory(b.path("web"), "", .{ // web/mote needs the last five
-        .include_extensions = &.{ ".html", ".js", ".avif", ".wasm", ".wgsl", "LICENSE", "LICENSE-APACHE-2.0", "NOTICE" },
+        .include_extensions = &.{ ".html", ".js", ".avif", ".bin", ".wasm", ".wgsl", "LICENSE", "LICENSE-APACHE-2.0", "NOTICE" },
     });
     _ = site.addCopyDirectory(b.path("shaders"), "shaders", .{ .include_extensions = &.{".wgsl"} });
     const publish = b.addSystemCommand(&.{ "/bin/sh", "web/publish.sh" });

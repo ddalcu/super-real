@@ -18,6 +18,9 @@ const Angles = @Vector(2, f32);
 const eye_middle = camera.scale(@as(Vec, types.eye_center[0]) + @as(Vec, types.eye_center[1]), 0.5);
 /// The head turns about the top of the neck.
 const neck = Vec{ 0, -105, -90 };
+/// A guide turns the upper body about the base of the neck, and lets him lean from the waist.
+const neck_base = Vec{ 0, -166, -121 };
+const waist = Vec{ 0, -480, -110 };
 
 pub const Look = struct { x: f32, y: f32 };
 
@@ -35,6 +38,10 @@ pub const Rig = struct {
     feeling: Spring(channel_count) = .{},
     sway: Spring(2) = .{},
     pupil: f32 = rest_pupil,
+    /// Written by the host.
+    guide: types.Guide = .{},
+    led: Spring(1) = .{},
+    told: Spring(1) = .{},
     /// Unit gaze of each eye in the world.
     gaze: [2]Vec = @splat(.{ 0, 0, 1 }),
 
@@ -53,7 +60,13 @@ pub const Rig = struct {
         self.blink.update(dt, jump, random);
 
         self.voice.update(dt, samples);
-        const speech = self.voice.emphasis;
+        // A guide takes over within a third of a second, for speech in half of that.
+        const guide = &self.guide;
+        const whole = self.led.approach(.{std.math.clamp(guide.whole, 0, 1)}, @splat(9), dt)[0];
+        const told = self.told.approach(.{std.math.clamp(guide.speech, 0, 1)}, @splat(20), dt)[0] * (1 - whole);
+        const alone = 1 - whole;
+        const guided = whole + told;
+        const speech = self.voice.emphasis * (1 - guided);
 
         // Breath: in for 40% of the cycle, out slowly, a short rest.
         self.breath = @mod(self.breath + dt / (4.4 + 0.7 * wander(0.2 * t, 1)), 1);
@@ -64,31 +77,43 @@ pub const Rig = struct {
         const follow = self.turn.approach((wanted - resting) * @as(Angles, .{ 0.26, 0.38 }), @splat(5), dt);
         const mood = &moods[@min(self.mood, moods.len - 1)];
         const sway = self.sway.approach(mood.sway, @splat(9), dt) * @as(Angles, @splat(@sin(11 * t)));
-        const yaw = sway[0] + follow[0] + 0.012 * wander(0.55 * t, 2) + 0.02 * speech * wander(1.7 * t, 3);
-        const pitch = sway[1] - follow[1] + 0.008 * wander(0.5 * t, 4) - 0.003 * air + 0.03 * speech * (0.5 + wander(2.3 * t, 5));
-        const roll = 0.010 * wander(0.4 * t, 6) - 0.15 * follow[0];
-        const shift = Vec{ 1.3 * wander(0.35 * t, 7), 1.2 * air, 1.0 * wander(0.3 * t, 8) };
-        const head = Affine.euler(yaw, pitch, roll).carrying(neck, neck + shift);
+        // A lean turns the head too, which is taken out of the turn of the head itself.
+        const travel = camera.scale(guide.travel, whole);
+        const lean = Angles{ travel[2], -travel[0] } / @as(Angles, @splat(neck[1] - waist[1]));
+        const turn = camera.scale(guide.turn, guided) - Vec{ 0, lean[0], lean[1] };
+        const yaw = turn[0] + alone * (sway[0] + follow[0] + 0.012 * wander(0.55 * t, 2) + 0.02 * speech * wander(1.7 * t, 3));
+        const pitch = turn[1] + alone * (sway[1] - follow[1] + 0.008 * wander(0.5 * t, 4) - 0.003 * air + 0.03 * speech * (0.5 + wander(2.3 * t, 5)));
+        const roll = turn[2] + alone * (0.010 * wander(0.4 * t, 6) - 0.15 * follow[0]);
+        const shift = Vec{ 1.3 * alone * wander(0.35 * t, 7), 1.2 * air, 1.0 * alone * wander(0.3 * t, 8) };
+        const bent = Affine.euler(0, lean[0], lean[1]).carrying(waist, waist + Vec{ 0, travel[1], 0 });
+        const turned: Vec = camera.scale(guide.chest, guided);
+        const chest = bent.after(Affine.euler(turned[0], turned[1], turned[2]).carrying(neck_base, neck_base + camera.scale(guide.travel, told)));
+        const head = chest.after(Affine.euler(yaw, pitch, roll).carrying(neck, neck + shift));
 
-        var pose = Pose{ .head = head, .body = body };
-        const shut = self.blink.shut();
-        const seen = head.unrotate(direction(self.eyes.at));
+        var pose = Pose{ .head = head, .body = chest.after(body) };
+        const ahead = head.rotate(direction(guide.look));
+        const at = @as(Angles, @splat(alone)) * self.eyes.at + @as(Angles, @splat(whole)) * Angles{ std.math.atan2(ahead[0], ahead[2]), std.math.asin(std.math.clamp(ahead[1], -1, 1)) };
+        var shut = self.blink.shut();
+        for (&shut, guide.shut) |*s, guide_shut| s.* = mix(s.*, std.math.clamp(guide_shut, 0, 1), whole);
+        const seen = head.unrotate(direction(at));
         const raised = std.math.asin(seen[1]) - resting[1];
 
         // Lips keep up with speech, and hurry when they shut, because an m or b lasts less than a tenth of a second. The rest of the
         // face takes its time.
         const speeds = @as(Channels, @splat(4)) + mouth * @as(Channels, @splat(51 + 125 * shutness(&self.voice)));
         const feeling: [channel_count]f32 = self.feeling.approach(mood.face, @splat(11), dt);
-        // While he talks, the mouth belongs to the words.
-        const left = @as(Channels, @splat(1)) - mouth * @as(Channels, @splat(@min(1, 1.6 * self.voice.talking)));
-        pose.weights = self.face.approach(self.expression(t, @max(0, raised)), speeds, dt) + @as(Channels, feeling) * left;
+        // While he talks, the mouth belongs to the words, whoever forms them.
+        const left = @as(Channels, @splat(1)) - mouth * @as(Channels, @splat(@min(1, @max(told, 1.6 * self.voice.talking))));
+        const own = self.face.approach(self.expression(t, @max(0, raised)), speeds, dt) * (@as(Channels, @splat(1)) - mouth * @as(Channels, @splat(told))) + @as(Channels, feeling) * left;
+        // The guide's motion is already smooth and in time, so it skips the springs.
+        pose.weights = own * @as(Channels, @splat(alone)) + @as(Channels, guide.weights) * @as(Channels, @splat(guided));
         // Lids ride on the eyeball: both follow it up and down, the upper one further. Raised brows pull them open.
         const lids = [2][4]Channel{
             .{ .eyes_closed_r, .lid_tightener_r, .inner_brow_raiser_r, .outer_brow_raiser_r },
             .{ .eyes_closed_l, .lid_tightener_l, .inner_brow_raiser_l, .outer_brow_raiser_l },
         };
         for (lids, shut) |channel, blinking| {
-            const s = @max(blinking, feeling[@backingInt(channel[0])]);
+            const s = @max(blinking, alone * feeling[@backingInt(channel[0])]);
             const blink = &pose.weights[@backingInt(channel[0])];
             const squint = &pose.weights[@backingInt(channel[1])];
             const brow = &pose.weights[@backingInt(channel[2])];
@@ -102,7 +127,7 @@ pub const Rig = struct {
         for ([_]Channel{ .brow_lowerer_l, .brow_lowerer_r }) |c| pose.weights[@backingInt(c)] += 0.08 * shut[0];
 
         // Eyes roll down a little under closing lids.
-        self.aim(&pose, self.eyes.at + @as(Angles, .{ 0, -0.03 * shut[0] }), distance);
+        self.aim(&pose, at + @as(Angles, .{ 0, -0.03 * shut[0] }), distance);
         self.pupil = rest_pupil + 0.07 * wander(1.3 * t, 9);
         return pose;
     }
@@ -491,4 +516,61 @@ test "eyes hold their target while the head moves" {
     }
     try std.testing.expect(worst < 0.03); // under two degrees, all of it fixation error
     try std.testing.expect(turned > 0.04); // the head took part
+}
+
+test "a guide leads the head, the lean, the eyes and the lids, and gives them back" {
+    const expect = std.testing.expect;
+    var led = Rig{ .guide = .{ .whole = 1, .turn = .{ 0.3, 0.1, 0 }, .look = .{ 0.2, 0 }, .travel = .{ 20, 0, 0 }, .shut = .{ 1, 0 } } };
+    led.guide.weights[pucker] = 0.6;
+    const pose = second(&led);
+    try expect(@abs(std.math.atan2(pose.head.z[0], pose.head.z[2]) - 0.3) < 0.02);
+    try expect(@abs(-pose.head.z[1] - @sin(0.1)) < 0.02);
+    try expect(@abs(std.math.atan2(led.gaze[0][0], led.gaze[0][2]) - 0.5) < 0.05); // straight ahead of the head, and 0.2 more
+    try expect(@abs(pose.head.apply(neck)[0] - 20) < 1 and @abs(pose.head.x[1] - @sin(0.3) * @sin(0.1)) < 0.02); // over there, and upright
+    try expect(length(pose.head.apply(neck) - pose.body.apply(neck)) < 3); // still on the body
+    try expect(@abs(pose.weights[pucker] - 0.6) < 0.01 and pose.weights[jaw] < 0.01);
+    try expect(@abs(pose.weights[@backingInt(Channel.eyes_closed_r)] - Lids.shut.blink) < 0.01 and pose.weights[@backingInt(Channel.eyes_closed_l)] < 0.3);
+
+    // Forward, up, and a look up. The lean lowers him a little.
+    led.guide = .{ .whole = 1, .travel = .{ 0, 10, 40 }, .look = .{ 0, 0.2 } };
+    const near = second(&led);
+    const moved = near.head.apply(neck) - neck;
+    try expect(@abs(moved[1] - 7) < 2 and @abs(moved[2] - 40) < 2 and @abs(near.head.z[1]) < 0.02);
+    try expect(@abs(std.math.asin(led.gaze[0][1]) - 0.2) < 0.05);
+
+    led.guide = .{};
+    var alone = Rig{};
+    _ = second(&alone);
+    _ = second(&led);
+    try expect(length(second(&led).head.z - second(&alone).head.z) < 0.05);
+}
+
+test "a guide for speech moves the mouth, the head and the chest, and leaves him the rest" {
+    const expect = std.testing.expect;
+    var speaker = Speaker{};
+    const alone = speaker.say(30, .{ 750, 1200, 2500 }, 1, 0);
+    speaker.rig.guide.speech = 1;
+    speaker.rig.guide.weights[pucker] = 0.6;
+    const told = speaker.say(30, .{ 750, 1200, 2500 }, 1, 0);
+    try expect(told[jaw] < 0.01 and @abs(told[pucker] - 0.6) < 0.01);
+    speaker.rig.guide.weights[pucker] = 0.1;
+    try expect(@abs(speaker.say(1, .{ 750, 1200, 2500 }, 1, 0)[pucker] - 0.1) < 0.01); // at once
+    speaker.rig.guide.speech = 0;
+    const back = speaker.say(60, .{ 750, 1200, 2500 }, 1, 0);
+    try expect(@abs(back[jaw] - alone[jaw]) < 0.05 and @abs(back[pucker] - alone[pucker]) < 0.05);
+
+    var leaning = Rig{ .guide = .{ .speech = 1, .turn = .{ 0.1, 0, 0 }, .chest = .{ 0.2, 0, 0.1 }, .travel = .{ 5, 0, 0 } } };
+    var upright = Rig{};
+    const a = second(&leaning);
+    const b = second(&upright);
+    try expect(@abs(length(a.head.apply(neck) - a.body.apply(neck)) - length(b.head.apply(neck) - b.body.apply(neck))) < 0.01); // the head stays on
+    try expect(@abs(a.body.z[0] - b.body.z[0] - @sin(0.2)) < 0.01 and @abs(a.head.z[0] - b.head.z[0] - @sin(0.3)) < 0.02);
+    try expect(leaning.blink.t == upright.blink.t and @reduce(.And, leaning.eyes.at == upright.eyes.at));
+}
+
+/// How he is a second later.
+fn second(rig: *Rig) Pose {
+    const view = camera.place(&test_frame, front);
+    for (0..59) |_| _ = rig.update(frame_time, view, null, &.{});
+    return rig.update(frame_time, view, null, &.{});
 }
