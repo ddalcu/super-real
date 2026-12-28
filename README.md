@@ -15,6 +15,10 @@ By the maker of [MLX-Serve](https://mlxserve.com) and [Mote](https://github.com/
 Type or speak, and he answers aloud with moving lips. The language model, LFM3-Audio-2B, runs in your browser and not on a server. It is
 downloaded from Hugging Face only when you click (1.23 GB), and your browser keeps it for the next visit.
 
+"Finer lips and nods" lets [callable-lipsync](https://github.com/callabledev/callable-lipsync), a small speech model for the face, move his mouth, brows and
+head instead of the built-in one. It is downloaded only when you click (18 MB), and he answers about a third of a second later. It works for
+your own voice too: "The same with finer lips" below "Lips follow my microphone".
+
 ## Run it
 
 You need Zig 0.17.1 and a browser with WebGPU.
@@ -48,6 +52,8 @@ color. The textures were made by comparing the render with the pictures and corr
   the Apache License 2.0. The license is in `core/gnm.bin.license`.
 - **Shapes:** made from the pictures with the help of Pixal3D scans, generated on MLX-Serve.
 - **Language model:** not part of this project. The page downloads it from Hugging Face on request, under the LFM Open License.
+- **Finer lips and nods:** callable-lipsync is not part of this project either. The page downloads it from jsDelivr on request, under the Apache
+  License 2.0.
 
 ## Built with
 

@@ -23,6 +23,16 @@ and the brow hairs in core/brows.bin.
 The layout of GNM with v running down, so a texture made for GNM is upright and fits as it is. The inside of the mouth is an island at the top
 right. Read places from the mesh. Fill 24 texels around each island with the nearest color so mipmaps do not bleed.
 
+## Finer lips
+web/lipsync.js hears his voice, or the user's from the microphone, with callable-lipsync and turns each face it answers with into weights of
+his named movements (web/weights.js). The face is chosen for what will be heard once the GPU has finished the frame, for which web/avatar.js
+measures how long that takes, and his voice is held back to match.
+`lipsync.bin` is the table for that, f32, laid out as the constructor of `Weights` reads it. Its inputs are the 100 numbers for the expression and the
+9 of the jaw's matrix less its ones, which callable-lipsync's own `models/gnm/gnm.bin` turns into places of GNM's vertices. With s the shapes of his
+movements, d how far those vertices move, and w how much each vertex counts (most around the lips), `overlap` is sum(w s s) and `pull` sum(w s d) for
+one of each input. The gap between the lips enters both as nine more such places, heavily weighted. It has to be made anew when his shapes in
+core/face.bin or the order of `Channel` change.
+
 ## Core ABI
 `avatar_init()`, `avatar_update(dt_seconds: f32)`, `avatar_buffer(kind: u32) -> pointer`, `avatar_buffer_len(kind: u32) -> bytes`.
 Pointers and lengths never change after init. Kinds:
