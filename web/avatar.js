@@ -351,9 +351,17 @@ export function frame(now) {
   submitted = start;
   draw.done().then(measured);
 }
+// A busy GPU would let more and more frames wait, and he would move long after his voice. So none is added while three wait, unless they
+// are fresh: then the GPU keeps up and only takes a while to answer.
+const started = []; // when each unfinished frame was
+export let drawing = 0; // milliseconds until a frame is finished, on average
 function loop(now) {
   requestAnimationFrame(loop);
-  if (draw) frame(now);
+  if (!draw || started.length > 2 && performance.now() - started[0] > 90) return;
+  const start = performance.now();
+  frame(now);
+  started.push(start);
+  draw.done().finally(() => { drawing += (performance.now() - started.shift() - drawing) * 0.1; });
 }
 
 // Drag to orbit, wheel or pinch to zoom. The eyes follow the pointer.
@@ -409,32 +417,44 @@ export const hear = ({ data }) => {
   input[10] += data.length;
 };
 export let stopMicrophone;
-button.onclick = async () => {
-  if (stopMicrophone) return stopMicrophone();
+// Opens the microphone, or closes it when `button` had opened it. `lead` takes its sound to the lips and may return what ends that.
+// Resolves to the error, if one stopped it.
+export async function listen(button, lead) {
+  const mine = button.getAttribute('aria-pressed') === 'true';
+  stopMicrophone?.();
+  if (mine) return;
   button.disabled = true;
   const audio = new AudioContext(); // must be created during the click
-  let stream;
+  let stream, leave;
   const stop = stopMicrophone = () => {
     stream?.getTracks().forEach(track => track.stop());
+    leave?.();
     audio.close();
     stopMicrophone = undefined;
     button.setAttribute('aria-pressed', false);
   };
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    if (stopMicrophone === stop) await audio.audioWorklet.addModule('mic.js');
-    if (stopMicrophone !== stop) return stream.getTracks().forEach(track => track.stop()); // no longer wanted
-    const node = new AudioWorkletNode(audio, 'mic');
-    node.port.onmessage = hear;
-    audio.createMediaStreamSource(stream).connect(node).connect(audio.destination); // silent, but keeps the node running
-    button.setAttribute('aria-pressed', true);
+    if (stopMicrophone === stop) leave = await lead(audio, audio.createMediaStreamSource(stream));
+    if (stopMicrophone === stop) return button.setAttribute('aria-pressed', true);
+    stream.getTracks().forEach(track => track.stop()); // no longer wanted
+    leave?.();
   } catch (error) {
     if (stopMicrophone !== stop) return;
     stop();
-    button.title = `Microphone unavailable: ${error.message}`;
+    return error;
   } finally {
     button.disabled = false;
   }
+}
+button.onclick = async () => {
+  const error = await listen(button, async (audio, sound) => {
+    await audio.audioWorklet.addModule('mic.js');
+    const node = new AudioWorkletNode(audio, 'mic');
+    node.port.onmessage = hear;
+    sound.connect(node).connect(audio.destination); // silent, but keeps the node running
+  });
+  if (error) button.title = `Microphone unavailable: ${error.message}`;
 };
 
 async function boot() {

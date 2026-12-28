@@ -1,20 +1,22 @@
 // Copyright (C) 2026 David Dalcu. Part of super-real, AGPL-3.0 with a credit clause, see NOTICE.
 // Conversation: a language model in the browser answers what the user types or says, aloud, and the avatar's lips follow. This file
 // fills the panel's last section. The model and its program load only after a click: llm.js runs them, and ear.js decides when the user speaks.
-import { conversation, hear, input, stopMicrophone } from './avatar.js';
+import { beforeFrame, conversation, hear, input, stopMicrophone } from './avatar.js';
 import { createEar, createEchoTest } from './ear.js';
+import { createLipsync } from './lipsync.js';
 
 const RATE = 24000; // of the model's voice
 const LEAD = 0.07; // seconds the lips get the sound before it is heard, so that they close in time for m, b, p
 const ANDROID = /\bAndroid\b/i.test(navigator.userAgent);
 
-const section = document.querySelector('#talk'), lipButton = document.querySelector('#mic');
+const section = document.querySelector('#talk'), lipButtons = document.querySelector('#mic').parentElement;
 section.insertAdjacentHTML('beforeend', `
 <form id="chat" hidden>
   <div role="log" aria-label="Conversation"></div>
   <small role="status"></small>
   <div class="line"><input aria-label="Message" placeholder="Say something" maxlength="2000" autocomplete="off" enterkeyhint="send"><button>Send</button></div>
   <div class="line"><button type="button" aria-pressed="false">Talk</button><button type="button">Stop</button></div>
+  <div class="line"><button type="button" aria-pressed="false" title="callable-lipsync, a speech model for the face. He answers a third of a second later.">Finer lips and nods (18 MB)</button></div>
 </form>
 <form id="model">
   <button class="wide"></button>
@@ -22,30 +24,45 @@ section.insertAdjacentHTML('beforeend', `
   <small><span role="status"></span> From Hugging Face, stays in this browser. What you say never leaves this device.
     <a href="https://huggingface.co/LiquidAI/LFM3-Audio-2B-GGUF/blob/main/LICENSE" target="_blank" rel="noreferrer">LFM Open License</a></small>
 </form>`);
-const chat = section.querySelector('#chat'), [log, status] = chat.children, [, talk, halt] = chat.querySelectorAll('button');
+const chat = section.querySelector('#chat'), [log, status] = chat.children, [, talk, halt, finer] = chat.querySelectorAll('button');
 const line = chat.querySelector('input');
 const model = section.querySelector('#model'), [start, progress, terms] = model.children, note = terms.firstChild;
 
 let audio, voice; // the first node his voice goes through
 let toEars, toLips, lag; // delays that keep the two LEAD apart, and the seconds from the start of a piece until it is heard
+let ears; // the last node before the speakers
+let lipsync; // moves his face instead of core/voice.zig, if the user wants it, and holds the sound back until it can
+let chosen; // what `lipsync` becomes as soon as he is silent
 let worker, opening = false, loaded = false;
 let stored = false; // whether the browser has the model already
 let microphone; // while it is open: { stream, context }
 let hearing = false; // the user is speaking
 let id = 0, thinking = false; // the newest answer, and whether it is still being made
 const answers = []; // their paragraphs in the log
-let said = [], playing = new Set(), playAt = 0; // pieces of the newest answer { length, start }, and those yet to end
+let said = [], playing = new Set(), playAt = 0; // pieces of the newest answer { length, start }, those yet to end, and when the last one does
+let silence; // timer for when he falls silent
 let waiting = false; // the model has made a piece and waits until it may go on
-let problem = ''; // with the microphone
+let problem = ''; // with the microphone or the finer lips
 const echo = createEchoTest();
 
+// Until the last piece is heard, which is `lag` after its end.
+const isSpeaking = () => playing.size > 0 || playAt > 0 && audio.currentTime < playAt + lag;
 function show() {
-  const speaking = playing.size > 0;
+  const speaking = isSpeaking();
+  clearTimeout(silence);
+  if (speaking && !playing.size) silence = setTimeout(show, 1000 * Math.max(0.05, playAt + lag - audio.currentTime));
+  if (!speaking && !thinking) {
+    changeLips();
+    if (document.hidden && lipsync) { // no frame comes that would let the model rest
+      lipsync.hush();
+      move();
+    }
+  }
   const state = hearing ? 'Listening' : speaking ? 'Speaking' : thinking ? 'Thinking' : problem || (microphone ? 'Listening' : 'Type, or press Talk');
   if (status.textContent !== state) status.textContent = state;
   talk.setAttribute('aria-pressed', !!microphone);
   halt.disabled = !speaking && !thinking;
-  lipButton.disabled = speaking || thinking || !!microphone;
+  lipButtons.inert = speaking || thinking || !!microphone;
   chat.hidden = !loaded;
   model.hidden = loaded;
   start.textContent = opening ? 'Cancel' : stored ? 'Start' : 'Download 1.23 GB';
@@ -77,6 +94,7 @@ function send(job, data) {
 function close(error) {
   stop();
   closeMicrophone();
+  choose();
   worker?.terminate();
   worker = undefined;
   const full = opening && /memory|limit|lost/i.test(error);
@@ -90,14 +108,15 @@ async function openSound() {
   const lips = new AudioWorkletNode(audio, 'mic');
   lips.port.onmessage = event => {
     echo.said(event.data);
-    if (playing.size) hear(event); // the lips are free for other sound while he is silent
+    if (isSpeaking()) hear(event); // the lips are free for other sound while he is silent
   };
   voice = new GainNode(audio);
   toLips = new DelayNode(audio);
   toEars = new DelayNode(audio);
   voice.connect(toLips).connect(new BiquadFilterNode(audio, { frequency: 7000 })) // mic.js resamples to 16 kHz, which has no room for more than 8
     .connect(lips).connect(audio.destination); // silent, but keeps the node running
-  voice.connect(toEars).connect(audio.destination);
+  ears = new GainNode(audio);
+  voice.connect(toEars).connect(ears).connect(audio.destination);
 }
 model.onsubmit = async event => {
   event.preventDefault();
@@ -148,14 +167,19 @@ function receive({ data }) {
 }
 
 // Answers
+function setLag() {
+  const latency = audio.outputLatency || 0; // of the speakers, long for wireless ones, and known only while sound runs
+  const held = lipsync ? lipsync.delay : 0; // it allows for the latency by itself
+  toEars.delayTime.value = Math.max(0, LEAD - latency);
+  toLips.delayTime.value = Math.max(0, held + latency - LEAD);
+  lag = lipsync ? held + latency : Math.max(LEAD, latency);
+}
 function ask(text) {
   stop();
+  changeLips();
   stopMicrophone?.(); // the one for the lips
   audio.resume();
-  const latency = audio.outputLatency || 0; // of the speakers, long for wireless ones, and known only while sound runs
-  toEars.delayTime.value = Math.max(0, LEAD - latency);
-  toLips.delayTime.value = Math.max(0, latency - LEAD);
-  lag = Math.max(LEAD, latency);
+  setLag();
   said = [];
   thinking = true;
   send('answer', { id: ++id, text });
@@ -195,7 +219,7 @@ function more() {
   send('more');
 }
 function stop() {
-  if (!thinking && !playing.size) return;
+  if (!thinking && !isSpeaking()) return;
   const now = audio.currentTime;
   send('stop', { samples: said.reduce((sum, { length, start }) => sum + Math.min(length, Math.max(0, Math.floor((now - start) * RATE))), 0) });
   for (const source of playing) {
@@ -203,11 +227,71 @@ function stop() {
     source.stop();
   }
   playing.clear();
+  if (lipsync) { // what it still holds back must not be heard
+    lipsync.hush();
+    ears.gain.cancelScheduledValues(now);
+    ears.gain.setValueAtTime(0, now);
+    ears.gain.setValueAtTime(1, now + lipsync.delay);
+  }
   playAt = 0;
   thinking = waiting = false;
 }
 halt.onclick = () => {
   stop();
+  show();
+};
+// Moves his face while his voice is heard, and begins a moment before.
+function move() {
+  const now = audio.currentTime, first = said.find(piece => piece.start > -Infinity);
+  lipsync.show(!!first && now > first.start - 0.15 && now < playAt + lag, thinking && !hearing || isSpeaking());
+}
+// The sound changes its way only while he is silent, so that no answer is cut.
+function changeLips() {
+  if (lipsync === chosen) return;
+  if (lipsync) {
+    beforeFrame.delete(move);
+    voice.disconnect(lipsync.input);
+    lipsync.stop();
+    ears.gain.cancelScheduledValues(0); // what it held back is gone
+    ears.gain.setValueAtTime(1, audio.currentTime);
+  } else voice.disconnect(toEars);
+  lipsync = chosen;
+  if (lipsync) {
+    voice.connect(lipsync.input);
+    lipsync.output.connect(ears);
+    beforeFrame.add(move);
+  } else voice.connect(toEars);
+}
+// Without `lips`, the built-in ones.
+function choose(lips) {
+  if (chosen !== lipsync) chosen?.stop(); // it never had its turn
+  chosen = lips;
+  finer.setAttribute('aria-pressed', !!chosen);
+}
+finer.onclick = async () => {
+  problem = '';
+  if (chosen) choose();
+  else {
+    finer.disabled = true;
+    let made;
+    const failed = error => {
+      if (made !== chosen) return; // already given up
+      choose();
+      problem = `No finer lips: ${error.message.split('\n')[0]}`;
+      show();
+    };
+    try {
+      made = await createLipsync(audio, {
+        onprogress({ bytes, total }) { finer.textContent = `Loading ${Math.floor(bytes / total * 100)}%`; },
+        onerror: failed,
+      });
+      if (loaded) choose(made); else made.stop(); // the conversation may have ended meanwhile
+    } catch (error) {
+      failed(error);
+    }
+    finer.textContent = 'Finer lips and nods';
+    finer.disabled = false;
+  }
   show();
 };
 chat.onsubmit = event => {
@@ -251,6 +335,7 @@ talk.onclick = async () => {
       sound(pcm) { send('hear', { pcm }); },
       end(seconds) {
         hearing = false;
+        setLag(); // it may have changed meanwhile
         spoken.textContent = `Spoken, ${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
         send('heard');
         show();
@@ -277,6 +362,7 @@ function closeMicrophone() {
   microphone = undefined;
   hearing = false;
 }
+document.addEventListener('visibilitychange', show); // the model for the lips may rest
 if (ANDROID) {
   terms.prepend('On Android this may freeze or crash the phone. ');
   document.addEventListener('visibilitychange', () => { if (document.hidden && loaded) close(); });
