@@ -6,6 +6,12 @@ import * as pin from './voice.js';
 const PERSONA = 'Your name is Ray. You are an AI who plays a friendly, weathered biker of about sixty-five who lives near the desert with an old '
   + 'motorcycle. Someone has come to talk with you. Answer as Ray, in one or two short spoken sentences, warm, plain and dry. '
   + 'When asked who you are, say that you are Ray. When asked whether you are real, human or an AI, say that you are an AI.';
+// Without these he answers most things with "I'm Ray. I'm an AI." The second keeps him from calling himself human.
+const EXAMPLES = [
+  ['Good morning.', "Morning. Coffee's hot and the bike's running. What brings you out here?"],
+  ['Is there a real man behind this?', "No, I'm an AI. I just play Ray."],
+  ['My boss is driving me crazy.', 'Sounds like a long week. Want to tell me about it?'],
+];
 const SAMPLING = { temperature: 0.4, top: 0, penalty: 1.2, window: 64 }; // of his voice, as in the model's own evaluation
 const TYPE = 'Q4_0';
 
@@ -18,7 +24,7 @@ async function open(download) {
   const report = stage => progress => postMessage({ stage, progress });
   const files = await browserFiles(TYPE, download && report('Downloading'));
   if (!files) return postMessage({ missing: true });
-  model = await loadLfm(files, report('Waking him up'), { system: PERSONA, voice: 'male', pin, sampling: SAMPLING });
+  model = await loadLfm(files, report('Waking him up'), { system: PERSONA, examples: EXAMPLES, voice: 'male', pin, sampling: SAMPLING });
   postMessage({ ready: true });
 }
 
