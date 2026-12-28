@@ -30,15 +30,16 @@
   #panel button { cursor: pointer }
   #panel button:hover { background: #ffffff33 }
   #panel button[aria-pressed=true] { background: #fff; color: #171412 }
-  #panel button:disabled { opacity: .5; cursor: default }
+  #panel button:disabled, #panel [inert] { opacity: .5; cursor: default }
   #panel .wide { width: 100% }
   #panel :focus-visible, canvas:focus-visible { outline: 2px solid #ffc36b; outline-offset: 2px }
   #panel a { color: inherit }
-  #panel small { display: block; margin: 4px 2px 0; font-size: 11px; line-height: 1.35; color: #fffa }
+  #panel small { display: block; margin: 4px 2px 0; font-size: 11px; line-height: 1.35; color: #fffa; overflow-wrap: anywhere }
   #panel > small { margin: 0 10px 8px }
   #panel .line { display: flex; gap: 4px; margin-top: 4px }
   #panel .line > * { flex: 1 }
   #panel .line input + button { flex: none }
+  #panel video { box-sizing: border-box; margin: 4px 0; border-radius: 6px; transform: scaleX(-1) }
   #panel progress { height: 6px; accent-color: #ffc36b }
   #panel [role=log] { max-height: 160px; overflow-y: auto; overflow-wrap: anywhere }
   #panel [role=log] p { margin: 0 16px 4px 2px }
@@ -66,6 +67,7 @@
   <section>
     <button id="mic" class="wide" aria-pressed="false">Lips follow my microphone</button>
   </section>
+  <section id="follow"></section>
   <section id="talk" hidden>
     <h2>Talk with him</h2>
   </section>

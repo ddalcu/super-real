@@ -35,6 +35,26 @@ pub const Channel = enum {
     tongue_down,
 };
 
+/// Somebody else who leads him, for example a speech model or a face tracker. The host writes it for each update. Turns are in radians
+/// as the viewer sees him: toward the viewer's right, down, and tilted counter-clockwise.
+pub const Guide = extern struct {
+    /// 0: he moves by himself. 1: he does only what the guide does, and breathes. In between they blend.
+    whole: f32 = 0,
+    /// The same for the mouth and the nods of speech alone. The rest of the guide comes on top of what he does.
+    speech: f32 = 0,
+    turn: [3]f32 = @splat(0),
+    /// How far the head moves, in mm. The upper body goes along.
+    travel: [3]f32 = @splat(0),
+    /// Turn of the upper body, which carries the head.
+    chest: [3]f32 = @splat(0),
+    /// Where the eyes look from the straight ahead of the head: toward the viewer's right, and up. Only with `whole`, like `shut`.
+    look: [2]f32 = @splat(0),
+    /// How far each eye is shut, 0..1, the one at x < 0 first.
+    shut: [2]f32 = @splat(0),
+    /// In the order of Channel.
+    weights: [@typeInfo(Channel).@"enum".field_names.len]f32 = @splat(0),
+};
+
 /// Offsets in mm for one channel, covering vertices first .. first + delta.len of its part.
 pub const Morph = struct { channel: Channel, first: u32, delta: []const [3]f32 };
 

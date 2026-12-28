@@ -19,6 +19,14 @@ its 68 OpenXR names in its order (`Channel` in core/types.zig). There `_l` and `
 For another person on GNM, replace face.bin, the skin textures, and what is measured on him: core/fit.zig, `eye_center` in core/types.zig
 and the brow hairs in core/brows.bin.
 
+## Following a face
+web/follow.js opens the camera after a click and lets him do what the user does, mirrored. One picture at a time goes to web/face/worker.js.
+- The landmark model of GNM Head 4 (448 x 448 pixels, 729 landmarks) runs in LiteRT.js: on WebGPU when a gray picture gives the right answer there, else
+  on the processor, also when that is faster. `patch.bin` works around an error of LiteRT 2.6.0 on WebGPU, see `patched` in the worker.
+- web/face/fit.js finds the head from the landmarks that hardly move with the face. What the others do beyond that, compared with the user's own face at
+  rest, gives the weights of his named movements (web/weights.js). `face.bin`, all f32: the 729 landmarks on GNM's head in mm, how steady each is, and
+  the table for the weights, whose inputs are the x and y each landmark moves, in mm.
+
 ## Skin UV (texture 3072 x 3072)
 The layout of GNM with v running down, so a texture made for GNM is upright and fits as it is. The inside of the mouth is an island at the top
 right. Read places from the mesh. Fill 24 texels around each island with the nearest color so mipmaps do not bleed.
@@ -32,6 +40,11 @@ Pointers and lengths never change after init. Kinds:
 in -1..1, [7] look target active, [8] camera (0 = orbit, 1..5 = exact reference view), [9] freeze (1 = rest pose, no animation; 2 = the same with channel weights from [16..]),
 [10] audio sample count this update, [11] mood (0 none, 1 smile, 2 grin, 3 surprise, 4 sad, 5 angry, 6 kiss, 7 wink, 8 nod, 9 shake), [16..] up to 4096 mono samples at 16 kHz.
 Recorded or generated speech: hand the samples over 60 to 80 ms before they are played, so the lips close in time for m, b and p.
+7 guide, f32 array written by the host, for somebody else who leads him: `types.Guide`, zero while he moves by himself. [0] he does only what the
+guide does, [1] his mouth and the nods of speech are the guide's and the rest of it comes on top of his own, both 0..1. [2..4] turn of the head in rad (toward the viewer's right, down,
+counter-clockwise), [5..7] how far it moves in mm, [8..10] turn of the upper body, [11..12] gaze from the straight ahead of the head in rad (toward
+the viewer's right, up), [13..14] how far each eye is shut, the one on the viewer's left first, [15..82] channel weights.
+In the page, write it from a function in `beforeFrame` (web/avatar.js).
 core/mesh.zig (head) and core/clothes.zig build the geometry as a list of `types.Part`. Indices are local to the part; the core offsets them.
 
 ## Rendering
