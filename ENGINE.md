@@ -19,6 +19,14 @@ its 68 OpenXR names in its order (`Channel` in core/types.zig). There `_l` and `
 For another person on GNM, replace face.bin, the skin textures, and what is measured on him: core/fit.zig, `eye_center` in core/types.zig
 and the brow hairs in core/brows.bin.
 
+## Following a face
+web/follow.js opens the camera after a click and lets him do what the user does, mirrored. One picture at a time goes to web/face/worker.js.
+- The landmark model of GNM Head 4 (448 x 448 pixels, 729 landmarks) runs in LiteRT.js: on WebGPU when a gray picture gives the right answer there, else
+  on the processor, also when that is faster. `patch.bin` works around an error of LiteRT 2.6.0 on WebGPU, see `patched` in the worker.
+- web/face/fit.js finds the head from the landmarks that hardly move with the face. What the others do beyond that, compared with the user's own face at
+  rest, gives the weights of his named movements (web/weights.js). `face.bin`, all f32: the 729 landmarks on GNM's head in mm, how steady each is, and
+  the table for the weights, whose inputs are the x and y each landmark moves, in mm.
+
 ## Skin UV (texture 3072 x 3072)
 The layout of GNM with v running down, so a texture made for GNM is upright and fits as it is. The inside of the mouth is an island at the top
 right. Read places from the mesh. Fill 24 texels around each island with the nearest color so mipmaps do not bleed.

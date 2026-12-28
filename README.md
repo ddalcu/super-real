@@ -10,6 +10,11 @@ a small WebGPU host, without a 3D engine. The man does not exist. His face comes
 
 By the maker of [MLX-Serve](https://mlxserve.com) and [Mote](https://github.com/ddalcu/mote), which both had a part in this, see [below](#built-with).
 
+## He follows your face
+
+Press "Follow my face" and allow the camera: he turns, looks, blinks and moves his face as you do. The face model is downloaded only when you click (36 MB),
+and the camera pictures never leave your device. With a slow graphics card he follows in steps.
+
 ## Talk with him
 
 Type or speak, and he answers aloud with moving lips. The language model, LFM3-Audio-2B, runs in your browser and not on a server. It is
@@ -46,6 +51,8 @@ color. The textures were made by comparing the render with the pictures and corr
 - **Lip movement:** the weights in `core/voice.bin` were trained on the CMU ARCTIC speech recordings. Their license is in `core/voice.bin.license`.
 - **Head standard:** the skin uses the mesh, texture layout and movement names of [GNM Head](https://github.com/google/GNM) by Google, under
   the Apache License 2.0. The license is in `core/gnm.bin.license`.
+- **Face model:** not part of this project. The page downloads the landmark model of GNM Head by Google from Hugging Face on request, and LiteRT.js by
+  Google, which runs it, from jsDelivr. Both are under the Apache License 2.0.
 - **Shapes:** made from the pictures with the help of Pixal3D scans, generated on MLX-Serve.
 - **Language model:** not part of this project. The page downloads it from Hugging Face on request, under the LFM Open License.
 

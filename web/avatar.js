@@ -471,6 +471,7 @@ await start();
 requestAnimationFrame(loop);
 if (draw) {
   import('./talk.js');
+  if (navigator.mediaDevices) import('./follow.js');
   console.info(`first frame after ${Math.round(performance.now())} ms, ${(bytes / 1e6).toFixed(1)} MB loaded`);
 }
 
