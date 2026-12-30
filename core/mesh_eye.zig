@@ -76,7 +76,7 @@ pub fn offGaze(o: Orb) f32 {
 }
 
 /// What a vertex of the tear part belongs to, in Static.aux.
-const Kind = enum(u32) { film, shade, flesh };
+const Kind = enum(u32) { film, shade, flesh, waterline };
 pub const Tears = struct {
     mesh: base.Mesh,
     /// The skin vertex that carries each vertex, so everything here follows the lids.
@@ -203,7 +203,7 @@ const Builder = struct {
         }
     }
 
-    /// The bead of tears along the lower lid. uv.x = how much it shines, uv.y = 0 on the lid to 0.5 in its middle to 0 on the eye.
+    /// The bead of tears along the lower lid. uv.x goes from the lid to the eye. uv.y fades both edges and the two ends.
     fn film(b: *Builder, eye: usize, lid: *const Lid) !void {
         const across = 6;
         for (lid, 0..) |ids, i| {
@@ -218,9 +218,37 @@ const Builder = struct {
             for (0..across) |k| {
                 const t = float(k) / (across - 1);
                 const bulge = V{ 0, 0.4, 0.9 } * splat(0.1 * @sin(std.math.pi * t) * ends);
-                try b.add(base.mix(from, o.point(eye), t) + bulge, .{ 0.1, @min(t, 1 - t) * ends }, .film, ids[edge + 2]);
+                try b.add(base.mix(from, o.point(eye), t) + bulge, .{ t, @min(t, 1 - t) * ends }, .waterline, ids[edge + 2]);
             }
         }
         try b.join(lid.len, across, true);
     }
 };
+
+test "the waterline runs from lid to eye and fades at both edges" {
+    const t = std.testing;
+    var scratch: std.heap.ArenaAllocator = .init(t.allocator);
+    defer scratch.deinit();
+    const arena = scratch.allocator();
+    const head = try gnm.build(arena);
+    for (&head.eyes, 0..) |*lids, eye| {
+        var b = Builder{ .mesh = .{ .arena = arena }, .at = head.mesh.pos.items };
+        try b.film(eye, &lids[0]);
+        var rows: usize = 0;
+        var last: f32 = 1;
+        var wet = false;
+        for (b.mesh.uv.items, b.mesh.aux.items) |uv, kind| {
+            try t.expectEqual(float(@backingInt(Kind.waterline)), kind);
+            if (uv[0] == 0) {
+                try t.expectEqual(1, last);
+                rows += 1;
+            } else try t.expect(uv[0] > last and uv[0] <= 1);
+            try t.expect(uv[1] >= 0 and uv[1] <= @min(uv[0], 1 - uv[0]));
+            wet = wet or uv[1] > 0;
+            last = uv[0];
+        }
+        try t.expectEqual(1, last);
+        try t.expectEqual(gnm.eye_columns, rows);
+        try t.expect(wet);
+    }
+}
